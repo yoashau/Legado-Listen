@@ -1,0 +1,144 @@
+{
+  "name": "Ink & Crystal — Agent-Driven AI Reader & Multi-Voice Audiobook Design Tokens",
+  "version": "3.7.0",
+  "principles": {
+    "naturalGlass": "Single unified Natural Liquid Glass tier: shared translucent tints, soft highlight, and hairline rim across surfaces. Floating controls sample the backdrop with 3px native blur, all content cards and consoles use 4px blur (.surface-card), and all bottom sheets (Agent, Player, Reader) use unified 8px blur (.lg-surface-sheet) with upward sheet shadow, paired with precomputed rim displacement maps (scale 0.32–0.36) and clean native blur fallback on WebKit/Gecko.",
+    "pureReaderCanvas": "Reading body canvas uses 0 glass, 0 blur, and full-bleed matte paper surfaces (ivory, snow, sage, parchment, ink, oled) with a bottom-anchored minimal status line and zero persistent top bar; tap-revealed reader controls, adjustable-speed auto-scroll dock/pill, selection toolbar, and sub-sheets reuse the exact Natural Liquid Glass surfaces (.lg-surface.lg-live.lg-lens, .surface-card, .lg-surface-sheet).",
+    "shapeHarmony": "Two clean non-clashing shape domains: (1) Floating Chrome = 9999px full capsules/circles with hairline-aware analytic concentric insets; (2) Cards & All In-Card Controls = 22px outer cards (12px pad) -> 11px primary controls & covers -> 9px compact 30px row buttons -> 8px segmented droplet items -> 6px nested audition square."
+  },
+  "radii": {
+    "sheet": "28px",
+    "card": "22px",
+    "control": "11px",
+    "compactControl": "9px",
+    "segmentItem": "8px",
+    "microBadge": "7px",
+    "auditionNestedBtn": "6px",
+    "pill": "9999px"
+  },
+  "spacing": {
+    "pagePaddingXCompact360": "14px",
+    "pagePaddingX": "16px",
+    "pagePaddingXLarge412": "18px",
+    "cardPadding": "12px",
+    "statusBarHeight": "34px",
+    "dockHeight": "60px",
+    "dockBottomCompact360": "14px",
+    "dockBottom": "16px",
+    "dockBottomLarge412": "18px",
+    "dualDockGap": "10px",
+    "orbSize": "60px",
+    "orbBubbleSize": "46px",
+    "orbBubbleArcRadius": "118px",
+    "miniPlayerHeight": "56px",
+    "miniPlayerGap": "10px"
+  },
+  "motion": {
+    "easeSpring": "cubic-bezier(0.22, 1, 0.36, 1)",
+    "easeSnappy": "cubic-bezier(0.32, 1.22, 0.62, 1)",
+    "easeExit": "cubic-bezier(0.3, 0, 0.8, 0.15)",
+    "durFast": "150ms",
+    "durExit": "180ms",
+    "durNormal": "220ms",
+    "durSheet": "260ms",
+    "pressScaleLg": 0.985,
+    "pressScaleMd": 0.965,
+    "pressScaleSm": 0.955,
+    "pressScaleIcon": 0.92
+  },
+  "typography": {
+    "fontUI": "-apple-system, BlinkMacSystemFont, 'vivo Sans', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', system-ui, sans-serif",
+    "fontSerif": "'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif CN', 'Songti SC', 'STSong', Georgia, serif",
+    "fontMono": "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace",
+    "openTypeFeatures": {
+      "cjk": "'chws' 1, 'kern' 1",
+      "tabularNumerics": "'tnum' 1, 'lnum' 1, 'chws' 1, 'kern' 1"
+    },
+    "weights": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600,
+      "bold": 700
+    },
+    "scale": {
+      "2xs": { "size": "10px", "lineHeight": "14px" },
+      "xs": { "size": "11px", "lineHeight": "15px" },
+      "sm": { "size": "12px", "lineHeight": "16px" },
+      "base": { "size": "13px", "lineHeight": "18px" },
+      "md": { "size": "14px", "lineHeight": "20px" },
+      "lg": { "size": "15px", "lineHeight": "21px" },
+      "xl": { "size": "17px", "lineHeight": "23px" },
+      "2xl": { "size": "20px", "lineHeight": "26px" },
+      "display": { "size": "26px", "lineHeight": "32px" }
+    }
+  },
+  "colors": {
+    "light": {
+      "canvas": "#E6EDF6",
+      "canvasTop": "#F0F4F9",
+      "canvasBottom": "#D3DFEC",
+      "scrim": "rgba(12, 18, 30, 0.28)",
+      "readerPaper": "#FAF8F3",
+      "readerText": "#1C1917",
+      "textPrimary": "#11161F",
+      "textSecondary": "#3E4959",
+      "textTertiary": "#596578",
+      "actionFill": "rgba(130, 167, 216, 0.48)",
+      "actionInk": "#19385C",
+      "accentPrimary": "#2452B0",
+      "progressColor": "#5179AC",
+      "error": "#B3323B",
+      "troughBg": "rgba(15, 23, 38, 0.056)",
+      "troughBorder": "rgba(15, 23, 38, 0.085)"
+    },
+    "dark": {
+      "canvas": "#0C0F15",
+      "canvasTop": "#11161F",
+      "canvasBottom": "#090C11",
+      "scrim": "rgba(2, 5, 10, 0.54)",
+      "readerPaper": "#131519",
+      "readerText": "#D2D7DF",
+      "textPrimary": "#EEF2F7",
+      "textSecondary": "#B2BDCE",
+      "textTertiary": "#8D99AE",
+      "actionFill": "rgba(117, 158, 215, 0.49)",
+      "actionInk": "#F2F7FE",
+      "accentPrimary": "#75A4E6",
+      "progressColor": "#8EB7E9",
+      "error": "#E27479",
+      "troughBg": "rgba(6, 10, 16, 0.42)",
+      "troughBorder": "rgba(214, 228, 255, 0.085)"
+    }
+  },
+  "naturalGlass": {
+    "label": "自然",
+    "floatingBackdropBlur": "3px",
+    "cardBackdropBlur": "4px",
+    "sheetBackdropBlur": "8px",
+    "rimDisplacementScale": {
+      "dock": 0.36,
+      "orb": 0.34,
+      "card": 0.34,
+      "list": 0.34,
+      "sheet": 0.32
+    },
+    "light": {
+      "surfaceFill": "rgba(251, 253, 255, 0.26)",
+      "pageCardBg": "rgba(244, 249, 255, 0.24)",
+      "sheetFill": "rgba(235, 244, 255, 0.46)",
+      "agentFill": "rgba(235, 244, 255, 0.44)",
+      "agentPanelFill": "rgba(244, 249, 255, 0.24)",
+      "dropletBg": "rgba(255, 255, 255, 0.64)",
+      "rimBorder": "rgba(255, 255, 255, 0.72)"
+    },
+    "dark": {
+      "surfaceFill": "rgba(20, 27, 40, 0.30)",
+      "pageCardBg": "rgba(24, 31, 45, 0.36)",
+      "sheetFill": "rgba(15, 25, 42, 0.48)",
+      "agentFill": "rgba(15, 25, 42, 0.46)",
+      "agentPanelFill": "rgba(61, 87, 123, 0.19)",
+      "dropletBg": "rgba(214, 228, 255, 0.14)",
+      "rimBorder": "rgba(211, 228, 254, 0.20)"
+    }
+  }
+}

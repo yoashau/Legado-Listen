@@ -1,0 +1,497 @@
+/* ==========================================================================
+   BOTTOM NAVIGATION + PURE ICON-ONLY RADIAL BUBBLES + CONCENTRIC CAPSULE BAR
+   - Mini-Player AND Dock are BOTH pure 9999px capsules (with 50% circular cover & buttons!)
+   - Radial Bubbles have ZERO ugly text boxes — pure 46x46 crystal lenses!
+   ========================================================================== */
+
+.nav-shell {
+  --nav-foreground-tint: rgba(247, 249, 253, 0.18);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+
+[data-mode='dark'] .nav-shell {
+  --nav-foreground-tint: rgba(13, 18, 26, 0.18);
+}
+
+.nav-shell > * {
+  pointer-events: auto;
+}
+
+/* Concentric Full-Capsule Mini-Player: exact --hairline-aware focus insets for 42px disc & 28px fold btn */
+.mini-player {
+  --glass-accent: linear-gradient(transparent, var(--nav-foreground-tint) 22% 78%, transparent);
+  position: absolute;
+  left: var(--page-px);
+  right: var(--page-px);
+  bottom: calc(var(--dock-bottom) + var(--dock-h) + var(--mini-player-gap));
+  transform-origin: calc(100% - var(--agent-orb-size) / 2)
+    calc(100% + var(--mini-player-gap) + var(--dock-h) / 2);
+  z-index: 30;
+  height: var(--mini-player-h);
+  border-radius: var(--r-pill);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: calc((var(--mini-player-h) - 2 * var(--hairline) - 42px) / 2);
+  padding-right: calc((var(--mini-player-h) - 2 * var(--hairline) - 28px) / 2);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 180ms ease,
+    transform 250ms var(--ease-spring),
+    visibility 0s linear 0s;
+}
+
+.mini-player.is-tucked {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(0.72) translate3d(6px, 22px, 0);
+  transition:
+    opacity 150ms ease,
+    transform 210ms cubic-bezier(0.4, 0, 0.7, 0.2),
+    visibility 0s linear 210ms;
+}
+
+.nav-shell.is-radial-open .mini-player:not(.is-tucked) {
+  opacity: 0.14;
+  transform: translate3d(0, 6px, 0) scale(0.975);
+  pointer-events: none;
+}
+
+.dual-dock__tabs {
+  transition: opacity 180ms ease;
+}
+
+.nav-shell.is-radial-open .dual-dock__tabs {
+  opacity: 0.56;
+  pointer-events: none;
+}
+
+.mini-player__main {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  border-radius: var(--r-pill);
+  outline-offset: -2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: transform var(--dur-fast) var(--ease-snappy), opacity var(--dur-fast) ease;
+}
+
+.mini-player__main:active {
+  transform: scale(var(--press-scale-lg));
+  opacity: 0.86;
+}
+
+.mini-player__meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.mini-player__title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mini-player__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: var(--fw-semibold);
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-player__speaker {
+  flex: 0 10 auto;
+  min-width: 42px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: var(--fw-medium);
+  line-height: 15px;
+  color: var(--accent-primary);
+  white-space: nowrap;
+}
+
+.mini-player__speaker > span:not(.wave-bars) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-player__chap {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: var(--font-num-variant);
+  font-feature-settings: var(--font-features-num-full);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-player__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mini-player__play-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 140ms var(--ease-snappy), opacity 150ms ease, box-shadow 140ms ease;
+}
+
+.mini-player__play-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px -2px -4px -5px;
+  border-radius: 50%;
+}
+
+.mini-player__play-btn:active {
+  transform: scale(var(--press-scale-icon));
+}
+
+.mini-player__play-btn > .icon-play {
+  transform: translate3d(1px, 0, 0);
+}
+
+.mini-player__fold-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.mini-player__fold-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px -6px -6px -3px;
+  border-radius: 50%;
+}
+
+.mini-player__progress {
+  position: absolute;
+  left: calc(var(--mini-player-h) / 2 + 4px);
+  right: calc(var(--mini-player-h) / 2 + 4px);
+  bottom: 2px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--progress-track);
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.mini-player__progress > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--progress-fill);
+  transition: width 300ms linear;
+}
+
+/* ==========================================================================
+   Scheme A: Floating Dual-Island Glass Dock
+   ========================================================================== */
+
+.dual-dock {
+  position: absolute;
+  left: var(--page-px);
+  right: var(--page-px);
+  bottom: var(--dock-bottom);
+  height: var(--dock-h);
+  display: flex;
+  align-items: center;
+  gap: var(--dual-gap);
+  z-index: 34;
+}
+
+.dual-dock:has(.is-radial-open) {
+  z-index: 36;
+}
+
+.dual-dock__tabs {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border-radius: var(--r-pill);
+  padding: 4px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: center;
+}
+
+/* Support label contrast through the center while keeping the rim clear. */
+.dual-dock__tabs {
+  --glass-accent: linear-gradient(transparent, var(--nav-foreground-tint) 24% 76%, transparent);
+  --glass-lens: url("#natural-dock-lens");
+}
+
+.dual-dock__indicator {
+  --droplet-bg: rgba(255, 255, 255, 0.56);
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 3);
+  border-radius: var(--r-pill);
+  transition: transform 280ms var(--ease-snappy);
+  z-index: 2;
+}
+
+[data-mode='dark'] .dual-dock__indicator {
+  --droplet-bg: rgba(255, 255, 255, 0.17);
+}
+
+.dual-dock__tab {
+  position: relative;
+  z-index: 3;
+  height: 100%;
+  padding-bottom: 1px;
+  border-radius: var(--r-pill);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: color-mix(in srgb, var(--text-secondary) 84%, var(--text-tertiary));
+  transition:
+    color 180ms ease,
+    transform 140ms var(--ease-snappy);
+}
+
+@media (hover: hover) {
+  .dual-dock__tab:not(.is-active):hover,
+  .mini-player__fold-btn:hover {
+    color: var(--text-primary);
+  }
+}
+
+.dual-dock__tab:active {
+  transform: scale(0.95);
+}
+
+.dual-dock__tab.is-active {
+  color: var(--text-primary);
+}
+
+.dual-dock__icon-wrap {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  transition: transform 220ms var(--ease-spring);
+}
+
+.dual-dock__tab.is-active .dual-dock__icon-wrap {
+  transform: scale(1.04);
+}
+
+.dual-dock__label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  line-height: 13px;
+  letter-spacing: 0.02em;
+  padding-inline-start: 0.02em;
+}
+
+.dual-dock__tab.is-active .dual-dock__label {
+  font-weight: var(--fw-semibold);
+}
+
+.multifunc-orb {
+  --glass-lens: url("#natural-orb-lens");
+  --glass-accent: radial-gradient(closest-side, var(--nav-foreground-tint) 43%, transparent);
+  position: relative;
+  z-index: 36;
+  width: var(--agent-orb-size);
+  height: var(--agent-orb-size);
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+button.multifunc-orb.is-pressing {
+  transform: scale(0.93);
+}
+
+button.multifunc-orb.is-radial-open {
+  transform: scale(0.92);
+}
+
+.multifunc-orb__ring {
+  position: absolute;
+  inset: calc(var(--hairline) * -1);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.multifunc-orb__ring-track {
+  stroke: var(--progress-track);
+}
+
+.multifunc-orb__ring-progress {
+  stroke: var(--progress-color);
+  transition: stroke-dashoffset 400ms linear;
+}
+
+.multifunc-orb__glyph {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.multifunc-orb__wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==========================================================================
+   Pure Icon-Only Radial Crystal Bubbles (ZERO Text Boxes!)
+   ========================================================================== */
+
+.orb-radial-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  background: transparent;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.orb-radial-scrim.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.orb-radial-anchor {
+  position: absolute;
+  right: calc(var(--page-px) + var(--agent-orb-size) / 2);
+  bottom: calc(var(--dock-bottom) + var(--agent-orb-size) / 2);
+  width: 0;
+  height: 0;
+  z-index: 35;
+  pointer-events: none;
+}
+
+.orb-bubble {
+  --glass-lens: url("#natural-orb-lens");
+  --glass-accent: radial-gradient(closest-side, var(--nav-foreground-tint) 46%, transparent);
+  position: absolute;
+  left: -23px;
+  top: -23px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 0, 0) scale(0.4);
+  transition:
+    transform 220ms var(--ease-spring) var(--b-delay, 0ms),
+    opacity 150ms ease var(--b-delay, 0ms),
+    visibility 0s linear 230ms,
+    background 130ms ease,
+    border-color 130ms ease,
+    box-shadow 130ms ease,
+    color 130ms ease;
+}
+
+.orb-radial-anchor.is-open .orb-bubble {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(var(--bx), var(--by), 0) scale(1);
+  transition:
+    transform 240ms var(--ease-snappy) var(--b-delay, 0ms),
+    opacity 140ms ease var(--b-delay, 0ms),
+    visibility 0s linear 0s,
+    background 130ms ease,
+    border-color 130ms ease,
+    box-shadow 130ms ease,
+    color 130ms ease;
+}
+
+.orb-radial-anchor.is-open .orb-bubble:active {
+  transform: translate3d(var(--bx), var(--by), 0) scale(var(--press-scale-icon));
+  transition-duration: 90ms;
+}
+
+.orb-radial-anchor.is-open .orb-bubble.is-accent:not(.is-hot) {
+  color: var(--accent-primary);
+}
+
+.orb-radial-anchor.is-open .orb-bubble.is-hot {
+  transform: translate3d(var(--bx), var(--by), 0) scale(1.22);
+  z-index: 4;
+  transition:
+    transform 140ms var(--ease-snappy) 0ms,
+    background 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    color 120ms ease;
+}
+
+.orb-radial-anchor.is-open .orb-bubble.is-hot:active {
+  transform: translate3d(var(--bx), var(--by), 0) scale(1.1);
+  box-shadow: var(--well-shadow);
+}
+
+.orb-bubble__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.orb-bubble__chevron-up {
+  transform: translateY(-0.5px);
+}
+
+.orb-bubble__chevron-down {
+  transform: translateY(0.5px);
+}
