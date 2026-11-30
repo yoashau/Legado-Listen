@@ -17,6 +17,7 @@ import type { ReaderDrawer } from './components/ReaderSubSheets';
 import { WorkbenchPanel } from './components/WorkbenchPanel';
 import { useAudiobookState } from './components/useAudiobookState';
 import { useToast } from './components/useToast';
+import { readPreference, usePreference } from './data/storage';
 import {
   DEFAULT_READER_SETTINGS,
   PAPER_THEMES,
@@ -45,8 +46,8 @@ export default function App() {
   const [viewport, setViewport] = useState<ViewportId>(() =>
     getInitialParam('vp', ['393x852', '360x800', '412x915'] as const, '393x852')
   );
-  const [colorMode, setColorMode] = useState<ColorMode>(() =>
-    getInitialParam('mode', ['light', 'dark'] as const, 'light')
+  const [colorMode, setColorMode] = usePreference<ColorMode>('color-mode', () =>
+    getInitialParam('mode', ['light', 'dark'] as const, readPreference('color-mode', 'light'))
   );
   const [activeTab, setActiveTab] = useState<PrimaryTab>(() =>
     getInitialParam('tab', ['bookshelf', 'discover', 'listen'] as const, 'bookshelf')
@@ -103,11 +104,8 @@ export default function App() {
   const {
     booksRef,
     activeBookId,
-    playingBookId,
     setActiveBookId,
-    setPlayingBookId,
-    setCurrentTimeSec,
-    setIsPlaying,
+    openPlayback,
     importLocalBook,
     startCastJob,
     updateReadingProgress,
@@ -115,25 +113,27 @@ export default function App() {
 
   const [readerBookId, setReaderBookId] = useState<string | null>(() => {
     const view = new URLSearchParams(window.location.search).get('view');
-    return view === 'reader' ? audio.activeBook.id : null;
+    return view === 'reader' ? audio.activeBookId : null;
   });
   const [playerReturnBookId, setPlayerReturnBookId] = useState<string | null>(null);
-  const readerScrollPositionsRef = useRef<Record<string, number>>({});
+  const [initialScroll] = useState(() => readPreference<Record<string, number>>('reader-scroll', {}));
+  const readerScrollPositionsRef = useRef(initialScroll);
   const readerBook = readerBookId ? audio.books.find((b) => b.id === readerBookId) ?? null : null;
 
-  const [readerSettings, setReaderSettings] = useState<ReaderSettings>(() => {
+  const [readerSettings, setReaderSettings] = usePreference<ReaderSettings>('reader-settings', () => {
+    const saved = { ...DEFAULT_READER_SETTINGS, ...readPreference<Partial<ReaderSettings>>('reader-settings', {}) };
     const paperParam = new URLSearchParams(window.location.search).get('paper') as PaperThemeId | null;
     const matchedPaper = PAPER_THEMES.find((p) => p.id === paperParam);
-    if (!matchedPaper) return DEFAULT_READER_SETTINGS;
+    if (!matchedPaper) return saved;
     return matchedPaper.tone === 'dark'
-      ? { ...DEFAULT_READER_SETTINGS, darkPaper: matchedPaper.id }
-      : { ...DEFAULT_READER_SETTINGS, lightPaper: matchedPaper.id };
+      ? { ...saved, darkPaper: matchedPaper.id }
+      : { ...saved, lightPaper: matchedPaper.id };
   });
-  const [readerBookmarks, setReaderBookmarks] = useState<ReaderBookmark[]>(() =>
-    getInitialReaderBookmarks(audio.books)
+  const [readerBookmarks, setReaderBookmarks] = usePreference<ReaderBookmark[]>('bookmarks', () =>
+    readPreference('bookmarks', getInitialReaderBookmarks(audio.books))
   );
-  const [readerHighlights, setReaderHighlights] = useState<ReaderHighlight[]>(() =>
-    getInitialReaderHighlights(audio.books)
+  const [readerHighlights, setReaderHighlights] = usePreference<ReaderHighlight[]>('highlights', () =>
+    readPreference('highlights', getInitialReaderHighlights(audio.books))
   );
 
   const handleUpdateReaderSettings = useCallback((patch: Partial<ReaderSettings>) => {
@@ -314,51 +314,32 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [handleAndroidBack]);
 
-  const handleJumpToPlayer = useCallback(
-    (bookId: string) => {
-      setEmptyMode(false);
-      setOrbMenuOpen(false);
-      setPlayerReturnBookId(readerBookId);
-      setReaderBookId(null);
-      setAgentMode('closed');
-      setActiveBookId(bookId);
-      if (playingBookId !== bookId) {
-        setPlayingBookId(bookId);
-        setCurrentTimeSec(0);
-      }
-      setMiniCollapsed(false);
-      setPlayerOpen(true);
-      setIsPlaying(true);
-    },
-    [readerBookId, playingBookId, setActiveBookId, setPlayingBookId, setCurrentTimeSec, setIsPlaying]
-  );
+  const handleJumpToPlayer = useCallback((bookId: string, chapterIndex?: number) => {
+    setEmptyMode(false);
+    setOrbMenuOpen(false);
+    setPlayerReturnBookId(readerBookId);
+    setReaderBookId(null);
+    setAgentMode('closed');
+    setMiniCollapsed(false);
+    setPlayerOpen(true);
+    openPlayback(bookId, chapterIndex);
+  }, [readerBookId, openPlayback]);
 
-  const handleContinueListening = useCallback(
-    (bookId?: string, _chapterIndex?: number) => {
-      const targetId = bookId ?? activeBookId;
-      const targetBook = booksRef.current.find((b) => b.id === targetId);
-      if (!targetBook) return;
-      const fromReaderId = readerBookId;
-      setActiveBookId(targetId);
-      if (!targetBook.hasMultiVoice) {
-        setOrbMenuOpen(false);
-        setPendingPrompt(`把《${targetBook.title}》做成多人有声书`);
-        setAgentMode('half');
-        return;
-      }
-      if (playingBookId !== targetId) {
-        setPlayingBookId(targetId);
-        setCurrentTimeSec(64);
-      }
-      setOrbMenuOpen(false);
-      setPlayerReturnBookId(fromReaderId);
-      setReaderBookId(null);
-      setMiniCollapsed(false);
-      setPlayerOpen(true);
-      setIsPlaying(true);
-    },
-    [activeBookId, booksRef, readerBookId, playingBookId, setActiveBookId, setPlayingBookId, setCurrentTimeSec, setIsPlaying]
-  );
+  const handleContinueListening = useCallback((bookId?: string, chapterIndex?: number) => {
+    const targetId = bookId ?? activeBookId;
+    const target = booksRef.current.find((book) => book.id === targetId);
+    if (!target) return;
+    const chapter = target.chapters.find((item) => item.index === (chapterIndex ?? target.listeningChapterIndex))
+      ?? target.chapters.find((item) => item.audioKey || item.generationScheduled);
+    if (chapter?.audioKey || chapter?.generationScheduled) {
+      handleJumpToPlayer(targetId, chapter.index);
+      return;
+    }
+    setActiveBookId(targetId);
+    setOrbMenuOpen(false);
+    setPendingPrompt(`把《${target.title}》${chapterIndex ? `第 ${chapterIndex} 章` : ''}做成多人有声书`);
+    setAgentMode('half');
+  }, [activeBookId, booksRef, setActiveBookId, handleJumpToPlayer]);
 
   const handleContinueReading = useCallback(
     (id: string) => {
@@ -404,7 +385,7 @@ export default function App() {
 
   const handleExitEmptyMode = useCallback(() => {
     setEmptyMode(false);
-    showToast('已载入示例藏书与书源');
+    showToast('已载入示例藏书');
   }, [showToast]);
 
   const handleImportLocalBook = useCallback(
@@ -563,7 +544,7 @@ export default function App() {
                         }
                         handleOpenAgentWithIntent('调整声线');
                       }}
-                      hasAudioSession={!emptyMode}
+                      hasAudioSession={!emptyMode && audio.playingBook.hasMultiVoice}
                       activeBook={audio.playingBook}
                       currentSpeakerName={audio.currentSpeaker?.name}
                       isPlaying={audio.isPlaying}
@@ -601,6 +582,7 @@ export default function App() {
                     activeCue={audio.activeCue}
                     isPlaying={audio.isPlaying}
                     currentTimeSec={audio.currentTimeSec}
+                    waitingForAudio={audio.waitingForAudio}
                     speed={audio.speed}
                     sleepTimer={audio.sleepTimer}
                     drawer={playerDrawer}
@@ -623,6 +605,7 @@ export default function App() {
                     onToggleLockCast={audio.toggleLockCast}
                     onSwapCharacterVoice={audio.swapCharacterVoice}
                     onRetryChapter={audio.retryChapter}
+                    onShowToast={showToast}
                   />
                 )}
               </div>
@@ -674,6 +657,10 @@ export default function App() {
                 onToggleLockCast={audio.toggleLockCast}
                 onSwapCharacterVoice={audio.swapCharacterVoice}
                 onJumpToPlayer={handleJumpToPlayer}
+                onReadBook={handleContinueReading}
+                onImportCatalog={audio.importCatalog}
+                onSaveBookCast={audio.saveBookCast}
+                onShowToast={showToast}
               />
 
               {toast && (

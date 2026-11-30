@@ -34,6 +34,7 @@ interface PlayerScreenProps {
   activeCue?: DialogueCue;
   isPlaying: boolean;
   currentTimeSec: number;
+  waitingForAudio: boolean;
   speed: number;
   sleepTimer: string;
   drawer: PlayerDrawer;
@@ -50,6 +51,7 @@ interface PlayerScreenProps {
   onOpenAgentTune: (prompt?: string) => void;
   onToggleLockCast: (bookId: string, charId: string) => void;
   onSwapCharacterVoice: (bookId: string, charId: string, voiceId: string) => void;
+  onShowToast: (message: string) => void;
   onRetryChapter: (bookId: string, chapterIndex: number) => void;
 }
 
@@ -68,6 +70,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   activeCue,
   isPlaying,
   currentTimeSec,
+  waitingForAudio,
   speed,
   sleepTimer,
   drawer,
@@ -85,9 +88,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   onToggleLockCast,
   onSwapCharacterVoice,
   onRetryChapter,
+  onShowToast,
 }) => {
   const [selectedCharId, setSelectedCharId] = useState<string | null>(null);
-  const { auditioningId, triggerAudition, stopAudition } = useVoiceAudition();
+  const { auditioningId, triggerAudition, stopAudition } = useVoiceAudition(onShowToast);
   const trackRef = useRef<HTMLDivElement>(null);
   const scriptStageRef = useRef<HTMLDivElement>(null);
   const castTabsRef = useRef<HTMLDivElement>(null);
@@ -219,21 +223,12 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     .replace(/^第\s*\d+\s*章(?:\s*·\s*)?/, '');
   const durationSec = Math.max(1, currentChapter?.durationSec ?? 360);
   const safeCurrentTimeSec = Math.max(0, Math.min(durationSec, currentTimeSec));
-  const generatedRatio =
-    currentChapter?.status === 'generating'
-      ? (currentChapter.genPercent ?? 72) / 100
-      : currentChapter?.status === 'ready'
-        ? 1
-        : 0.25;
-  const maxSeekSec =
-    currentChapter?.status === 'generating'
-      ? Math.max(1, Math.floor(durationSec * generatedRatio))
-      : durationSec;
+  const hasAudio = Boolean(currentChapter?.audioKey);
+  const generatedRatio = hasAudio ? 1 : (currentChapter?.genPercent ?? 0) / 100;
+  const maxSeekSec = hasAudio ? durationSec : 0;
 
   const activeSpeaker = book.cast.find((c) => c.id === activeCue?.characterId);
-  const firstPendingCue = currentChapter?.status === 'generating'
-    ? chapterCues?.find((cue) => cue.startSec > maxSeekSec)
-    : undefined;
+  const activeVoiceName = activeCue?.voiceName ?? activeSpeaker?.voiceName;
 
   const syncScriptScrollFade = useCallback(() => {
     const el = scriptStageRef.current;
@@ -266,13 +261,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     currentChapterPos > 0
       ? [...book.chapters.slice(0, currentChapterPos)]
           .reverse()
-          .find((c) => c.status === 'ready' || c.status === 'generating')
+          .find((c) => c.audioKey || c.generationScheduled)
       : undefined;
   const nextPlayableChapter =
     currentChapterPos >= 0
       ? book.chapters
           .slice(currentChapterPos + 1)
-          .find((c) => c.status === 'ready' || c.status === 'generating')
+          .find((c) => c.audioKey || c.generationScheduled)
       : undefined;
   const canPrev = Boolean(prevPlayableChapter);
   const canNext = Boolean(nextPlayableChapter);
@@ -291,7 +286,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   };
 
   const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!hasAudio || (e.pointerType === 'mouse' && e.button !== 0)) return;
     draggingPointerIdRef.current = e.pointerId;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     seekFromClientX(e.clientX);
@@ -312,6 +307,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   };
 
   const handleTrackKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!hasAudio) return;
     let nextTime: number | null = null;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
       nextTime = Math.max(0, Math.round(safeCurrentTimeSec - 5));
@@ -449,12 +445,12 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   type="button"
                   className="speaker-capsule lg-surface lg-live lg-lens lg-lens--dock"
                   onClick={() => openCastDrawer(activeSpeaker.id)}
-                  aria-label={`当前发声角色 ${activeSpeaker.name}，音色 ${activeSpeaker.voiceName}${activeSpeaker.locked ? '（声线已锁定）' : ''}，点击调整声音`}
+                  aria-label={`当前发声角色 ${activeSpeaker.name}，音色 ${activeVoiceName}${activeSpeaker.locked ? '（声线已锁定）' : ''}，点击调整声音`}
                 >
                   <WaveBars active={isPlaying} compact />
                   <span className="speaker-capsule__name">{activeSpeaker.name}</span>
                   <span className="speaker-capsule__sep" aria-hidden="true">·</span>
-                  <span className="speaker-capsule__voice">{activeSpeaker.voiceName}</span>
+                  <span className="speaker-capsule__voice">{activeVoiceName}</span>
                   {activeSpeaker.locked && (
                     <span className="speaker-capsule__lock lg-state" aria-hidden="true">
                       <LockIcon size={11} />
@@ -507,8 +503,6 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 const isNarrator = !speaker || speaker.roleType === 'narrator';
                 const isActive = cue === activeCue;
                 const isPast = !isActive && cue.endSec <= safeCurrentTimeSec;
-                const isPending = currentChapter?.status === 'generating' && cue.startSec > maxSeekSec;
-                const showPendingLabel = cue === firstPendingCue;
                 const prevSpeakerId = chapterCues[idx - 1]?.characterId;
                 const showSpeakerHead = isActive || !isNarrator || prevSpeakerId !== cue.characterId;
 
@@ -525,22 +519,17 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                       .filter(Boolean)
                       .join(' ')}
                   >
-                    {((showSpeakerHead && speaker) || showPendingLabel) && (
+                    {showSpeakerHead && speaker && (
                       <div className="script-cue__head">
-                        {showSpeakerHead && speaker && (
-                          <button
-                            type="button"
-                            className="script-cue__speaker"
-                            onClick={() => openCastDrawer(speaker.id)}
-                            aria-label={`调整 ${speaker.name} 的配音`}
-                          >
-                            {!isNarrator && <span className="script-cue__role-dot" aria-hidden="true" />}
-                            <span className="script-cue__speaker-name">{speaker.name}</span>
-                          </button>
-                        )}
-                        {showPendingLabel && (
-                          <span className="script-cue__time num-tabular">音频待生成</span>
-                        )}
+                        <button
+                          type="button"
+                          className="script-cue__speaker"
+                          onClick={() => openCastDrawer(speaker.id)}
+                          aria-label={`调整 ${speaker.name} 的配音`}
+                        >
+                          {!isNarrator && <span className="script-cue__role-dot" aria-hidden="true" />}
+                          <span className="script-cue__speaker-name">{speaker.name}</span>
+                        </button>
                       </div>
                     )}
 
@@ -548,7 +537,6 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                       type="button"
                       className="script-cue__body"
                       aria-current={isActive ? 'step' : undefined}
-                      disabled={isPending}
                       onClick={() => onSeek(cue.startSec)}
                     >
                       {cue.text}
@@ -559,7 +547,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             </div>
           ) : (
             <div className="player-script-list player-script-list--unvoiced">
-              <p className="script-unvoiced-para">本章暂无同步台词</p>
+              <p className="script-unvoiced-para" role="status">
+                {currentChapter?.generationError ?? (currentChapter?.generationScheduled ? '本章合成完成后即可收听' : '本章还没有音频')}
+              </p>
             </div>
           )}
         </div>
@@ -583,7 +573,8 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             aria-valuemax={durationSec}
             aria-valuenow={Math.floor(safeCurrentTimeSec)}
             aria-valuetext={`${formatTime(safeCurrentTimeSec)} / ${formatTime(durationSec)}`}
-            tabIndex={0}
+            aria-disabled={!hasAudio}
+            tabIndex={hasAudio ? 0 : -1}
           >
             <div className="optical-scrubber__rail lg-well">
               {generatedRatio < 1 && (
@@ -611,10 +602,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           <div className="optical-scrubber__times num-tabular">
             <span className="optical-scrubber__time">{formatTime(safeCurrentTimeSec)}</span>
             {currentChapter?.status === 'generating' && (
-              <span className="optical-scrubber__status">合成中 {currentChapter.genPercent ?? 72}%</span>
+              <span className="optical-scrubber__status">合成中 {currentChapter.genPercent ?? 0}%</span>
             )}
             <span className="optical-scrubber__time optical-scrubber__time--end">
-              {formatTime(durationSec)}
+              {hasAudio ? formatTime(durationSec) : '–:––'}
             </span>
           </div>
         </div>
@@ -643,9 +634,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             type="button"
             className="transport-main-play lg-action"
             onClick={onTogglePlay}
-            aria-label={isPlaying ? '暂停' : '播放'}
+            aria-label={isPlaying ? '暂停' : waitingForAudio ? '取消自动播放' : '播放'}
           >
-            {isPlaying ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
+            {isPlaying || waitingForAudio ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
           </button>
 
           <button
@@ -916,7 +907,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                                   type="button"
                                   className={`circle-utility-btn lg-well ${isAud ? 'is-active lg-state' : ''}`}
                                   aria-pressed={isAud}
-                                  onClick={() => triggerAudition(alt.id, alt.toneHz, alt.cadence)}
+                                  onClick={() => triggerAudition(alt)}
                                   aria-label={`试听 ${alt.name}`}
                                 >
                                   {isAud ? <WaveBars active compact /> : <VolumeIcon size={14} />}
@@ -992,7 +983,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   <div className="hairline-list">
                   {book.chapters.map((ch) => {
                     const isCur = ch.index === currentChapter?.index;
-                    const pct = Math.max(0, Math.min(100, ch.genPercent ?? 0));
+                    const pct = Math.max(0, Math.min(100, (isCur ? currentChapter?.genPercent : ch.genPercent) ?? 0));
                     return (
                       <div
                         key={ch.index}
@@ -1007,7 +998,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                         <button
                           type="button"
                           className="queue-item-btn num-tabular"
-                          disabled={ch.status === 'queued' || ch.status === 'failed'}
+                          disabled={ch.status === 'failed' || (ch.status === 'queued' && !ch.generationScheduled)}
                           aria-current={isCur ? 'true' : undefined}
                           onClick={() => {
                             onChangeChapter(ch.index, true);
@@ -1019,7 +1010,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                             <strong>{ch.title}</strong>
                           </div>
                           <span className="hairline-row__desc">
-                            {formatTime(ch.durationSec)}
+                            {ch.audioKey ? formatTime(ch.durationSec) : '–:––'}
                             {ch.status === 'failed' && (
                               <>
                                 <span className="queue-item__sep" aria-hidden="true">·</span>

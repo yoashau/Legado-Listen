@@ -49,6 +49,8 @@ export interface ChapterItem {
   wordCount: number;
   paragraphs?: string[];
   cues?: DialogueCue[];
+  audioKey?: string;
+  generationError?: string;
 }
 
 export interface ChapterRange {
@@ -60,6 +62,7 @@ export interface DialogueCue {
   startSec: number;
   endSec: number;
   characterId: string;
+  voiceName?: string;
   text: string;
 }
 
@@ -87,6 +90,7 @@ export interface BookItem {
   chapters: ChapterItem[];
   cast: CastCharacter[];
   lastCastRange?: ChapterRange;
+  listeningChapterIndex?: number;
 }
 
 export const MOCK_BOOKS: BookItem[] = [
@@ -494,56 +498,6 @@ export const MOCK_BOOKS: BookItem[] = [
 ];
 
 /* Subtle Web Audio preview tone generator (no backend, realistic gentle acoustic audition feedback) */
-let audioCtx: AudioContext | null = null;
-let activeOscillators: OscillatorNode[] = [];
-
-export function stopVoiceAuditionPreview(): void {
-  activeOscillators.forEach((osc) => {
-    try {
-      osc.stop();
-      osc.disconnect();
-    } catch {
-      // Already stopped
-    }
-  });
-  activeOscillators = [];
-}
-
-export function playVoiceAuditionPreview(toneHz: number, cadence: number[]): void {
-  try {
-    stopVoiceAuditionPreview();
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!audioCtx) audioCtx = new AudioContextClass();
-    if (audioCtx.state === 'suspended') {
-      void audioCtx.resume();
-    }
-    const now = audioCtx.currentTime;
-    const notes = cadence.length ? cadence : [toneHz, toneHz * 1.08, toneHz * 0.96, toneHz * 1.03];
-    const stepSec = 0.24;
-    const batch: OscillatorNode[] = [];
-    notes.forEach((freq, idx) => {
-      if (!audioCtx) return;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      const start = now + idx * stepSec;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.045, start + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + stepSec - 0.02);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(start);
-      osc.stop(start + stepSec);
-      batch.push(osc);
-    });
-    activeOscillators = batch;
-  } catch {
-    // Graceful no-op if audio blocked
-  }
-}
-
 export function formatTime(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
   const m = Math.floor(safe / 60);

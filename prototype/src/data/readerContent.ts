@@ -274,19 +274,7 @@ export function getChapterParagraphs(book: BookItem, chapter: ChapterItem): stri
   if (chapter.paragraphs && chapter.paragraphs.length > 0) return [...chapter.paragraphs];
   if (chapter.cues && chapter.cues.length > 0) return chapter.cues.map((c) => c.text);
 
-  // Graceful atmospheric fallback prose for synthetic chapters navigated via TOC
-  const cleanTitle = chapter.title.replace(/^第\s*\d+\s*章(?:\s*·\s*)?/, '').trim() || `第 ${chapter.index} 章`;
-  const lead = book.cast.find((c) => c.roleType !== 'narrator')?.name;
-  return [
-    `夜色沿着长街尽头缓缓铺展开来，关于「${cleanTitle}」的线索，正是在这片看似平静的余光里悄然显露。`,
-    `《${book.title}》的故事推进至此，前文埋下的几处伏笔开始彼此呼应。远处的风声穿过屋檐与石阶，将微不可察的异动送入耳畔。`,
-    lead
-      ? `${lead}停下脚步，目光掠过案头尚未收拢的旧笔记，语气克制而清晰：“一切并非巧合。把前后几章的时间线拼在一起，真正的意图其实一直摆在明面上。”`
-      : '“一切并非巧合。把前后几章的时间线拼在一起，真正的意图其实一直摆在明面上。”低沉克制的声音在室内轻轻散开。',
-    '房间里的光线随着窗外云层流动明暗交替，翻开的纸页边角微微卷起，仿佛仍在等待下一次决定性的转折。',
-    '短暂的沉默之后，新的约定已然成形。无论接下来等待着怎样的风浪，这一步跨出去，便再无回头的余地。',
-    '窗外街灯次第亮起，把静谧的长夜分割成温暖与幽深交错的剪影。而在翻过这一页之后，更广阔的篇章才刚刚开始。',
-  ];
+  return [];
 }
 
 export function getAutoScrollPxPerSec(speed: number): number {

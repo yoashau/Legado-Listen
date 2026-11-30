@@ -1,3 +1,5 @@
+import { answerReadingQuestion } from '../data/agentModel';
+import { searchCatalog, type CatalogBook } from '../data/services';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BookItem, ChapterRange, ColorMode } from '../data/mockData';
 import { findActiveSynthesisBook } from '../data/chapterQueue';
@@ -58,74 +60,11 @@ interface AgentSheetProps {
   onToggleLockCast: (bookId: string, charId: string) => void;
   onSwapCharacterVoice: (bookId: string, charId: string, voiceId: string) => void;
   onJumpToPlayer: (bookId: string) => void;
+  onReadBook: (bookId: string) => void;
+  onImportCatalog: (book: CatalogBook) => Promise<string>;
+  onSaveBookCast: (bookId: string, cast: BookItem['cast']) => void;
+  onShowToast: (message: string) => void;
 }
-
-interface SearchMatch {
-  id: string;
-  bookId: string;
-  title: string;
-  author: string;
-  sourceName: string;
-  desc: string;
-  hasAudio: boolean;
-}
-
-const SEARCH_POOL: SearchMatch[] = [
-  {
-    id: 'sr-mysteries',
-    bookId: 'mysteries',
-    title: '诡秘之主',
-    author: '爱潜水的乌贼',
-    sourceName: '起点书源',
-    desc: '起点书源 · 30/213 章有声',
-    hasAudio: true,
-  },
-  {
-    id: 'sr-teyvat',
-    bookId: 'teyvat',
-    title: '提瓦特的黄昏手记',
-    author: '清风拾穗',
-    sourceName: '同人书源',
-    desc: '同人书源 · 14/68 章有声',
-    hasAudio: true,
-  },
-  {
-    id: 'sr-deep-space',
-    bookId: 'deep-space',
-    title: '深空余烬',
-    author: '北辰渡',
-    sourceName: '星海书源',
-    desc: '星海书源 · 120 章',
-    hasAudio: false,
-  },
-  {
-    id: 'sr-changan',
-    bookId: 'changan',
-    title: '长安十二时辰',
-    author: '马伯庸',
-    sourceName: '经典书源',
-    desc: '经典书源 · 28 章有声',
-    hasAudio: true,
-  },
-  {
-    id: 'sr-dune',
-    bookId: 'dune',
-    title: '沙丘：厄拉科斯',
-    author: '弗兰克·赫伯特',
-    sourceName: '本地 TXT',
-    desc: '本地 TXT · 48 章',
-    hasAudio: false,
-  },
-  {
-    id: 'sr-jiangnan',
-    bookId: 'jiangnan',
-    title: '江南烟雨录',
-    author: '沈秋白',
-    sourceName: '本地 EPUB',
-    desc: '本地 EPUB · 5/46 章有声',
-    hasAudio: true,
-  },
-];
 
 function getColorModeLabel(mode: ColorMode): string {
   return mode === 'dark' ? '深色模式' : '浅色模式';
@@ -152,6 +91,10 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   onToggleLockCast,
   onSwapCharacterVoice,
   onJumpToPlayer,
+  onReadBook,
+  onImportCatalog,
+  onSaveBookCast,
+  onShowToast,
 }) => {
   const [navigation, setNavigation] = useState<AgentNavigation>(conversation);
   const toolPage = navigation.pages.at(-1);
@@ -159,6 +102,15 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const activeFocalView = toolPage?.tool.view ?? 'conversation';
   const { stageRef, move, cancelMotion } = useAgentMotion(navigation, mode !== 'closed');
   const [turns, setTurns] = useState<AgentTurn[]>([]);
+  const turnId = useRef(0);
+  const answered = useRef<{ bookId?: string; prompt: string; reply: string }[]>([]);
+  const pendingAnswers = useRef(new Set<AbortController>());
+  const [addedCatalogId, setAddedCatalogId] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<{ query: string; items: CatalogBook[]; error?: string }>({ query: '', items: [] });
+
+  useEffect(() => () => {
+    for (const controller of pendingAnswers.current) controller.abort();
+  }, []);
   const [draft, setDraft] = useState('');
   const [commandMenuPinned, setCommandMenuPinned] = useState(false);
   const [commandMenuDismissed, setCommandMenuDismissed] = useState(false);
@@ -166,7 +118,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [searchMode, setSearchMode] = useState<SearchMode>('direct');
   const [searchInput, setSearchInput] = useState('');
-  const { auditioningId, triggerAudition, stopAudition } = useVoiceAudition();
+  const { auditioningId, triggerAudition, stopAudition } = useVoiceAudition(onShowToast);
 
   const sheetRef = useRef<HTMLElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -198,7 +150,28 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const castBook = castTool ? books.find((book) => book.id === castTool.bookId) ?? activeBook : null;
 
   const inConversation = activeFocalView === 'conversation';
-  const inDirectSearch = activeFocalView === 'book-search' && searchMode === 'direct';
+  const isDirectSearch = searchMode === 'direct';
+  const inDirectSearch = activeFocalView === 'book-search' && isDirectSearch;
+  const liveSearchTrimmed = (isDirectSearch ? searchInput.replace(SEARCH_CMD_STRIP_RE, '') : searchKeyword).trim();
+  const catalogQuery = activeFocalView === 'book-search' && mode !== 'closed' ? liveSearchTrimmed : '';
+
+  useEffect(() => {
+    if (!catalogQuery) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchCatalog(catalogQuery, controller.signal).then((items) => {
+        if (!controller.signal.aborted) setCatalog({ query: catalogQuery, items });
+      }).catch((error) => {
+        if (!controller.signal.aborted) {
+          setCatalog({ query: catalogQuery, items: [], error: error instanceof Error ? error.message : '书目暂时不可用' });
+        }
+      });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [catalogQuery]);
   const commandPrefix = /^[\/／]([^\s/／]*)$/.exec(draft.trimStart())?.[1]?.toLowerCase();
   const castShortcut = getCastShortcut(commandPrefix);
   const menuCommands = AGENT_COMMANDS.filter(({ view, label, alias }) =>
@@ -293,19 +266,36 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
     }
     const context = conversationContextRef.current;
     const previousBook = context?.activeBookId === activeBook.id ? books.find((book) => book.id === context.toolBookId) : undefined;
-    const response = resolveAgentIntent(text, books, hasBooks ? previousBook ?? activeBook : undefined);
+    const book = hasBooks ? previousBook ?? activeBook : undefined;
+    const isReadingQuestion = /总结|摘要|回忆前文|剧情|解释|出场人物|人物关系|梳理人物|前文设定/.test(text);
+    const response = resolveAgentIntent(text, books, book);
     const tool = response.action?.tool;
-    if (tool && 'bookId' in tool) conversationContextRef.current = { activeBookId: activeBook.id, toolBookId: tool.bookId };
-    if (response.preference && response.preference !== colorMode) {
-      onApplyPreference(response.preference);
-    }
-    if (response.readerFontDelta && onAdjustReaderFontSize) {
-      onAdjustReaderFontSize(response.readerFontDelta);
-    }
+    const id = ++turnId.current;
     setDraft('');
     dismissCommandMenu();
     conversationScrollRef.current.follow = true;
-    setTurns((current) => [...current, { ...response, id: current.length + 1, prompt: text }]);
+
+    if (!isReadingQuestion && (tool || response.preference || response.readerFontDelta)) {
+      if (tool && 'bookId' in tool) conversationContextRef.current = { activeBookId: activeBook.id, toolBookId: tool.bookId };
+      if (response.preference && response.preference !== colorMode) onApplyPreference(response.preference);
+      if (response.readerFontDelta) onAdjustReaderFontSize?.(response.readerFontDelta);
+      setTurns((current) => [...current, { ...response, id, prompt: text }]);
+      return;
+    }
+
+    const controller = new AbortController();
+    pendingAnswers.current.add(controller);
+    const questionBook = contextSource === 'reader' && hasBooks ? activeBook : book;
+    const recent = answered.current.filter((turn) => turn.bookId === questionBook?.id).slice(-3);
+    const update = (reply: string) => setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, reply } : turn));
+    setTurns((current) => [...current, { id, prompt: text, reply: '正在读取上下文…' }]);
+    void answerReadingQuestion(text, questionBook, recent, controller.signal).then(({ reply }) => {
+      if (controller.signal.aborted) return;
+      answered.current = [...answered.current.slice(-19), { bookId: questionBook?.id, prompt: text, reply }];
+      update(reply);
+    }).catch((error) => {
+      if (!controller.signal.aborted) update(error instanceof Error ? error.message : '助手暂时不可用，请重试');
+    }).finally(() => pendingAnswers.current.delete(controller));
   };
 
   useLayoutEffect(() => {
@@ -347,18 +337,11 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
         openTool({ view: 'book-search', mode: 'direct', query: pendingPrompt.replace(SEARCH_CMD_STRIP_RE, '').trim() }, 'app');
       } else {
         const result = resolveAgentIntent(pendingPrompt, books, hasBooks ? activeBook : undefined);
-        if (result.action && !/解释|总结|人物/.test(pendingPrompt)) {
+        if (result.action && !/解释|总结|人物|剧情/.test(pendingPrompt)) {
           openTool(result.action.tool, 'app');
         } else {
-          if (result.preference && result.preference !== colorMode) {
-            onApplyPreference(result.preference);
-          }
-          if (result.readerFontDelta && onAdjustReaderFontSize) {
-            onAdjustReaderFontSize(result.readerFontDelta);
-          }
-          conversationScrollRef.current.follow = true;
           setNavigation(conversation);
-          setTurns((current) => [...current, { ...result, id: current.length + 1, prompt: pendingPrompt }]);
+          submitConversation(pendingPrompt);
         }
       }
       onClearPendingPrompt();
@@ -427,27 +410,23 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
 
   if (mode === 'closed') return null;
 
-  const isDirectSearch = searchMode === 'direct';
-  const liveSearchTrimmed = isDirectSearch
-    ? (SEARCH_CMD_MATCH_RE.test(searchInput) ? searchInput.replace(SEARCH_CMD_STRIP_RE, '') : searchInput).trim()
-    : searchKeyword;
-  const searchPool = [...SEARCH_POOL, ...books.filter((book) => !SEARCH_POOL.some((entry) => entry.bookId === book.id))
-    .map((book): SearchMatch => ({
-      id: book.id,
-      bookId: book.id,
-      title: book.title,
-      author: book.author,
-      sourceName: book.sourceLabel,
-      desc: book.sourceLabel,
-      hasAudio: book.hasMultiVoice,
-    }))];
-  const matchedSearchResults = (() => {
-    const kw = liveSearchTrimmed.toLowerCase();
-    if (!kw) return searchPool.slice(0, 4);
-    const hits = searchPool.filter((item) => [item.title, item.author, item.sourceName, item.desc]
-      .some((label) => label.toLowerCase().includes(kw)));
-    return !isDirectSearch && hits.length === 0 ? searchPool.slice(0, 4) : hits;
-  })();
+  const keyword = liveSearchTrimmed.toLowerCase();
+  const localMatches = hasBooks ? books.filter((book) => !keyword || [book.title, book.author].some((value) => value.toLowerCase().includes(keyword))) : [];
+  const localResults = keyword ? localMatches : localMatches.slice(0, 4);
+  const onlineResults = catalog.query === catalogQuery && catalogQuery ? catalog.items : [];
+  const searching = Boolean(catalogQuery && catalog.query !== catalogQuery);
+  const catalogError = catalogQuery && catalog.query === catalogQuery ? catalog.error : undefined;
+
+  const importSearchResult = async (book: CatalogBook) => {
+    setAddedCatalogId(book.id);
+    try {
+      await onImportCatalog(book);
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : '书籍导入失败');
+    } finally {
+      setAddedCatalogId(null);
+    }
+  };
 
   const bodyClassName = `agent-body${hasScrollTop ? ' has-scroll-top' : ''}${hasScrollMore ? ' has-scroll-more' : ''}`;
 
@@ -532,6 +511,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
               book={castBook}
               focus={castTool.focus}
               charId={castTool.charId}
+              chapterIndex={castTool.chapterIndex}
               draft={castDraftsRef.current[castBook.id]}
               onSaveDraft={handleSaveCastDraft}
               bodyRef={bodyRef}
@@ -544,6 +524,8 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
               onStopAudition={stopAudition}
               onToggleLock={onToggleLockCast}
               onSelectVoice={onSwapCharacterVoice}
+              onSaveCast={onSaveBookCast}
+              onShowToast={onShowToast}
               onResume={onResumeBookJob}
               onStart={onStartCastJob}
               onListen={onJumpToPlayer}
@@ -569,7 +551,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                   auditioningId={auditioningId}
                   onPrompt={submitConversation}
                   onOpenTool={openTool}
-                  onAudition={(voice) => triggerAudition(voice.id, voice.toneHz, voice.cadence)}
+                  onAudition={triggerAudition}
                 />
               )}
 
@@ -657,64 +639,43 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                         </div>
                       )}
 
-                      {matchedSearchResults.length > 0 ? (
-                        <div className="hairline-list">
-                          {matchedSearchResults.map((item) => {
-                            const liveBook = books.find((b) => b.id === item.bookId);
-                            const hasAudio = liveBook ? liveBook.hasMultiVoice : item.hasAudio;
-                            return (
-                              <div key={item.id} className="hairline-row">
-                                <div className="hairline-row__main">
-                                  <div className="hairline-row__title">
-                                    <strong>{item.title}</strong>
-                                    <span className="search-item-author">{item.author}</span>
-                                  </div>
-                                  <span className="hairline-row__desc">
-                                    {liveBook && liveBook.id === 'mysteries'
-                                      ? `起点书源 · ${liveBook.audioReadyChapters}/${liveBook.totalChapters} 章有声`
-                                      : liveBook && liveBook.hasMultiVoice && !item.hasAudio
-                                        ? `${liveBook.sourceLabel} · 已开启多角色配音`
-                                        : item.desc}
-                                  </span>
-                                </div>
-                                {hasAudio ? (
-                                  <button
-                                    type="button"
-                                    className="pill-select-btn lg-well"
-                                    onClick={() => onJumpToPlayer(item.bookId)}
-                                  >
-                                    收听
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="pill-select-btn lg-well"
-                                    onClick={() => openTool({ view: 'cast', bookId: item.bookId })}
-                                  >
-                                    配音
-                                  </button>
-                                )}
+                      <div className="hairline-list">
+                        {localResults.map((book) => (
+                          <div key={book.id} className="hairline-row">
+                            <div className="hairline-row__main">
+                              <div className="hairline-row__title">
+                                <strong>{book.title}</strong>
+                                <span className="search-item-author">{book.author}</span>
                               </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="row-between search-empty-state">
-                          <div className="row-between__main">
-                            <p className="search-empty-state__title">
-                              {liveSearchTrimmed
-                                ? `没找到「${liveSearchTrimmed}」`
-                                : '暂无书目'}
-                            </p>
+                              <span className="hairline-row__desc">{book.sourceLabel}</span>
+                            </div>
+                            <button type="button" className="pill-select-btn lg-well" onClick={() => onReadBook(book.id)}>阅读</button>
                           </div>
-                          <button
-                            type="button"
-                            className="btn-primary btn-primary--sm"
-                            onClick={() => openTool({ view: 'book-search', mode: 'ai', query: liveSearchTrimmed })}
-                          >
-                            看看推荐
-                          </button>
-                        </div>
+                        ))}
+                        {onlineResults.filter((item) => !localResults.some((book) => book.id === 'gutenberg-' + item.id)).map((item) => {
+                          const saved = books.find((book) => book.id === 'gutenberg-' + item.id);
+                          return (
+                            <div key={item.id} className="hairline-row">
+                              <div className="hairline-row__main">
+                                <div className="hairline-row__title">
+                                  <strong>{item.title}</strong>
+                                  <span className="search-item-author">{item.author}</span>
+                                </div>
+                                <span className="hairline-row__desc">古腾堡计划</span>
+                              </div>
+                              <button type="button" className="pill-select-btn lg-well"
+                                disabled={addedCatalogId !== null && !saved}
+                                onClick={() => saved ? onReadBook(saved.id) : void importSearchResult(item)}>
+                                {saved ? '阅读' : addedCatalogId === item.id ? '导入中…' : '加入书架'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {(searching || catalogError || (!localResults.length && !onlineResults.length)) && (
+                        <p className="search-empty-state__title" role="status">
+                          {searching ? '正在搜索古腾堡书目…' : catalogError ?? (keyword ? `没找到「${liveSearchTrimmed}」` : '输入书名或作者')}
+                        </p>
                       )}
                     </>
                   )}

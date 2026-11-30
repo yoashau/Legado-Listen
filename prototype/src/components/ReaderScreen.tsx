@@ -1,3 +1,4 @@
+import { writePreference } from '../data/storage';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BookItem, ColorMode } from '../data/mockData';
 import { getChapterScope } from '../data/chapterQueue';
@@ -214,6 +215,16 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     },
     []
   );
+
+  useEffect(() => {
+    if (!book?.id || !savedScrollPositionsRef) return;
+    const save = () => writePreference('reader-scroll', savedScrollPositionsRef.current);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      save();
+    };
+  }, [book?.id, savedScrollPositionsRef]);
 
   // Initialize continuous chapter window when opening a book
   useLayoutEffect(() => {
@@ -960,6 +971,7 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
               </header>
 
               <div className="reader-prose">
+                {!paragraphs.length && <p>这一章没有可读正文。</p>}
                 {paragraphs.map((para, pIdx) => {
                   const pKey = `${chapter.index}:${pIdx}`;
                   const paraHighlights = highlightsByPara.get(pKey) ?? [];

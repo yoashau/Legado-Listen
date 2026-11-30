@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { getBookSynthesisSummary } from '../data/chapterQueue';
 import type {
   BookItem,
@@ -37,64 +37,10 @@ interface BookshelfScreenProps {
   onImportLocalBook: (file: File) => void;
 }
 
-interface DiscoverCatalogItem {
-  id: string;
-  bookId: string;
-  title: string;
-  author: string;
-  summary: string;
-  hasAudio: boolean;
-}
-
-const DISCOVER_CATALOG: DiscoverCatalogItem[] = [
-  {
-    id: 'cat-mysteries',
-    bookId: 'mysteries',
-    title: '诡秘之主',
-    author: '爱潜水的乌贼',
-    summary: '起点书源 · 30/213 章有声',
-    hasAudio: true,
-  },
-  {
-    id: 'cat-teyvat',
-    bookId: 'teyvat',
-    title: '提瓦特的黄昏手记',
-    author: '清风拾穗',
-    summary: '同人书源 · 14/68 章有声',
-    hasAudio: true,
-  },
-  {
-    id: 'cat-deep-space',
-    bookId: 'deep-space',
-    title: '深空余烬',
-    author: '北辰渡',
-    summary: '星海书源 · 120 章',
-    hasAudio: false,
-  },
-  {
-    id: 'cat-changan',
-    bookId: 'changan',
-    title: '长安十二时辰',
-    author: '马伯庸',
-    summary: '经典书源 · 28 章有声',
-    hasAudio: true,
-  },
-  {
-    id: 'cat-dune',
-    bookId: 'dune',
-    title: '沙丘：厄拉科斯',
-    author: '弗兰克·赫伯特',
-    summary: '译文书源 · 48 章',
-    hasAudio: false,
-  },
-  {
-    id: 'cat-jiangnan',
-    bookId: 'jiangnan',
-    title: '江南烟雨录',
-    author: '沈秋白',
-    summary: '古风书源 · 5/46 章有声',
-    hasAudio: true,
-  },
+const DISCOVER_CATALOG = [
+  { title: 'Pride and Prejudice', author: 'Jane Austen' },
+  { title: 'The Adventures of Sherlock Holmes', author: 'Arthur Conan Doyle' },
+  { title: 'Alice’s Adventures in Wonderland', author: 'Lewis Carroll' },
 ];
 
 export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
@@ -116,31 +62,7 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
   onExitEmptyMode,
   onImportLocalBook,
 }) => {
-  const [isImportingSample, setIsImportingSample] = useState(false);
-  const importTimerRef = React.useRef<number | null>(null);
   const localBookInputRef = React.useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    if (!emptyMode) setIsImportingSample(false);
-  }, [emptyMode]);
-
-  React.useEffect(
-    () => () => {
-      if (importTimerRef.current !== null) window.clearTimeout(importTimerRef.current);
-    },
-    []
-  );
-
-  const handleImportSample = React.useCallback(() => {
-    if (isImportingSample) return;
-    setIsImportingSample(true);
-    if (importTimerRef.current !== null) window.clearTimeout(importTimerRef.current);
-    importTimerRef.current = window.setTimeout(() => {
-      importTimerRef.current = null;
-      onExitEmptyMode();
-      setIsImportingSample(false);
-    }, 150);
-  }, [isImportingSample, onExitEmptyMode]);
 
   const isEmpty = emptyMode || books.length === 0;
   const showEmptyCanvas = isEmpty && activeTab !== 'discover';
@@ -176,11 +98,10 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
       <button
         type="button"
         className="btn-well lg-well btn-full"
-        disabled={isImportingSample}
-        onClick={handleImportSample}
+        onClick={onExitEmptyMode}
       >
         <ImportIcon size={15} />
-        <span>{isImportingSample ? '正在导入…' : '导入示例书架'}</span>
+        <span>载入示例书架</span>
       </button>
     </section>
   );
@@ -197,7 +118,7 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
             <ImportIcon size={14} />
             <span>导入</span>
           </button>
-          <input ref={localBookInputRef} type="file" accept=".txt,text/plain" aria-label="导入 TXT" hidden onChange={(event) => {
+          <input ref={localBookInputRef} type="file" accept=".txt,.epub,text/plain,application/epub+zip" aria-label="导入 TXT 或 EPUB" hidden onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
             if (file) onImportLocalBook(file);
@@ -215,53 +136,20 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
           </button>
 
           <section aria-label="书源列表" className="surface-card list-card">
-            {DISCOVER_CATALOG.map((item) => {
-              const matchedBook = books.find((b) => b.id === item.bookId);
-              const hasAudio = matchedBook ? matchedBook.hasMultiVoice : item.hasAudio;
-              return (
-                <div key={item.id} className="list-row">
-                  <button
-                    type="button"
-                    className="list-row__trigger"
-                    onClick={() =>
-                      matchedBook
-                        ? onContinueReading(matchedBook.id)
-                        : onOpenAgentSearch(item.title)
-                    }
-                  >
-                    {matchedBook && <BookCover book={matchedBook} size="xs" />}
-                    <div className="list-row__main">
-                      <div className="list-row__title-line">
-                        <strong>{item.title}</strong>
-                        <span className="list-row__author">{item.author}</span>
-                      </div>
-                      <span className="list-row__desc">
-                        {matchedBook && item.bookId === 'mysteries'
-                          ? `起点书源 · ${matchedBook.audioReadyChapters}/${matchedBook.totalChapters} 章有声`
-                          : matchedBook && matchedBook.hasMultiVoice && !item.hasAudio
-                            ? `${item.summary.split(' · ')[0]} · 已开启多角色配音`
-                            : item.summary}
-                      </span>
+            {DISCOVER_CATALOG.map((item) => (
+              <div key={item.title} className="list-row">
+                <button type="button" className="list-row__trigger" onClick={() => onOpenAgentSearch(item.title)}>
+                  <div className="list-row__main">
+                    <div className="list-row__title-line">
+                      <strong>{item.title}</strong>
+                      <span className="list-row__author">{item.author}</span>
                     </div>
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      hasAudio
-                        ? 'btn-primary btn-primary--sm discover-action-btn'
-                        : 'btn-well lg-well btn-well--sm discover-action-btn'
-                    }
-                    onClick={() =>
-                      hasAudio
-                        ? onContinueListening(item.bookId)
-                        : onOpenAgentWithIntent(`把《${item.title}》做成多人有声书`)
-                    }
-                  >
-                    {hasAudio ? '收听' : '配音'}
-                  </button>
-                </div>
-              );
-            })}
+                    <span className="list-row__desc">古腾堡计划</span>
+                  </div>
+                  <ChevronRightIcon size={14} />
+                </button>
+              </div>
+            ))}
           </section>
         </div>
       </div>
@@ -305,7 +193,7 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
                   {book.hasMultiVoice
                     ? book.audioReadyChapters > 0
                       ? `${book.audioReadyChapters}/${book.totalChapters} 章有声`
-                      : '首章合成中'
+                      : task?.running ? '首章合成中' : '待继续合成'
                     : `${book.totalChapters} 章 · ${book.sourceLabel}`}
                 </span>
               </div>
@@ -493,7 +381,7 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
                 const metaLine = book.hasMultiVoice
                   ? book.audioReadyChapters > 0
                     ? `${book.audioReadyChapters} 章有声`
-                    : '首章合成中'
+                    : book.chapters.some((chapter) => chapter.generationScheduled) ? '首章合成中' : '待继续合成'
                   : book.readPercent > 0
                     ? `已读 ${book.readPercent}%`
                     : '未读';

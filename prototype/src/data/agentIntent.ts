@@ -7,7 +7,7 @@ export type CastFocus = 'voices' | 'progress' | 'resume';
 
 export type AgentTool =
   | { view: 'appearance' | 'cast-picker' }
-  | { view: 'cast'; bookId: string; focus?: CastFocus; charId?: string }
+  | { view: 'cast'; bookId: string; focus?: CastFocus; charId?: string; chapterIndex?: number }
   | { view: 'book-search'; mode: SearchMode; query: string };
 
 export interface AgentReply {
@@ -79,36 +79,10 @@ export function resolveAgentIntent(text: string, books: BookItem[], contextBook?
     };
   }
 
-  if (contextBook && /总结本章|本章剧情|剧情摘要|回忆前文/.test(text)) {
-    return {
-      reply: `《${contextBook.title}》${contextBook.currentChapterTitle}承接前文线索：主要人物围绕核心秘密与各自立场展开试探，关键伏笔已经显露，后续章节将逐步揭示背后的关联。`,
-      action: contextBook.hasMultiVoice
-        ? { label: '查看角色与声线', tool: { view: 'cast', bookId: contextBook.id, focus: 'voices' } }
-        : { label: '为本书配音', tool: { view: 'cast', bookId: contextBook.id } },
-    };
-  }
-
-  if (contextBook && /出场人物|人物关系|梳理人物/.test(text)) {
-    const roles = contextBook.cast.filter((c) => c.roleType !== 'narrator');
-    const summary = roles.length
-      ? roles.map((r) => `${r.name}（${r.aliases ?? r.roleLabel}）`).join('、')
-      : '当前章节主要围绕核心主角与新登场的关键角色展开对手戏';
-    return {
-      reply: `《${contextBook.title}》当前已识别的关键人物：${summary}。人物性格与对话线索已记录在书籍档案中。`,
-      action: { label: '查看角色档案与声线', tool: { view: 'cast', bookId: contextBook.id, focus: 'voices' } },
-    };
-  }
-
-  if (contextBook && /解释.*情节|解释.*内容|前文设定/.test(text)) {
-    return {
-      reply: `这段内容位于《${contextBook.title}》${contextBook.currentChapterTitle}：通过克制的对话与环境氛围推进人物关系，既点出了主角当前的隐秘考量，也为下一章的冲突做好了铺垫。`,
-    };
-  }
-
   const quotedTitle = text.match(/[《「]([^》」]+)[》」]/)?.[1]?.trim();
   if (/推荐|找类似/.test(text)) {
-    const topic = quotedTitle ?? text.match(/悬疑|末世|科幻|同人/)?.[0] ?? '';
-    return { reply: '我整理了几本可以看看。', action: { label: '查看书目', tool: { view: 'book-search', mode: 'ai', query: topic } } };
+    const keyword = quotedTitle ?? text.replace(/^(?:请|帮我)?(?:找类似|推荐)(?:几本|一些|一本)?/, '').replace(/小说[。？?]?$/, '').trim();
+    return { reply: '可以查看匹配的书目。', action: { label: '查看书目', tool: { view: 'book-search', mode: 'ai', query: keyword } } };
   }
 
   const partialTitles = books.filter((book) => quotedTitle
@@ -159,9 +133,11 @@ export function resolveAgentIntent(text: string, books: BookItem[], contextBook?
   }
 
   if (book && /配音|有声书|多人演绎|开始合成/.test(text)) {
+    const index = Number(/第\s*(\d+)\s*章/.exec(text)?.[1]);
+    const chapterIndex = index > 0 && index <= book.totalChapters ? index : undefined;
     return {
       reply: `可以为《${book.title}》选章节和角色声线，试听后再确认。`,
-      action: { label: '打开配音', tool: { view: 'cast', bookId: book.id } },
+      action: { label: '打开配音', tool: { view: 'cast', bookId: book.id, chapterIndex } },
     };
   }
 

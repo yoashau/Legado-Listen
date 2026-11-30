@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { identifyCast } from '../data/audiobook';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { CastFocus } from '../data/agentIntent';
 import { getBookCast, withVoice } from '../data/bookCasting';
 import { getBookSynthesisSummary, getChapterScope } from '../data/chapterQueue';
@@ -16,6 +17,7 @@ interface BookCastWorkspaceProps {
   book: BookItem;
   focus?: CastFocus;
   charId?: string;
+  chapterIndex?: number;
   draft?: CastDraft;
   onSaveDraft: (bookId: string, draft: CastDraft) => void;
   bodyRef: RefObject<HTMLDivElement | null>;
@@ -24,7 +26,9 @@ interface BookCastWorkspaceProps {
   onScroll: () => void;
   onPickBook: () => void;
   auditioningId: string | null;
-  onAudition: (id: string, toneHz: number, cadence: number[]) => void;
+  onAudition: (voice: VoiceAlternative) => void;
+  onSaveCast: (bookId: string, cast: CastCharacter[]) => void;
+  onShowToast: (message: string) => void;
   onStopAudition: () => void;
   onToggleLock: (bookId: string, charId: string) => void;
   onSelectVoice: (bookId: string, charId: string, voiceId: string) => void;
@@ -47,8 +51,8 @@ function VoicePreview({ active, label, onClick }: { active: boolean; label: stri
 }
 
 export function BookCastWorkspace({
-  book, focus, charId, draft, onSaveDraft, bodyRef, bodyClassName, scrollTop, onScroll, onPickBook,
-  auditioningId, onAudition, onStopAudition, onToggleLock, onSelectVoice, onResume, onStart, onListen,
+  book, focus, charId, chapterIndex, draft, onSaveDraft, bodyRef, bodyClassName, scrollTop, onScroll, onPickBook,
+  auditioningId, onAudition, onStopAudition, onToggleLock, onSelectVoice, onResume, onStart, onListen, onSaveCast, onShowToast,
 }: BookCastWorkspaceProps) {
   const total = book.totalChapters;
   const currentChapter = Math.max(1, Math.min(book.currentChapterIndex, total));
@@ -72,6 +76,7 @@ export function BookCastWorkspace({
     return ranges;
   }, [book, total]);
   const [defaultRange] = useState<ChapterRange>(() => {
+    if (chapterIndex) return { start: chapterIndex, end: chapterIndex };
     if (progressRange) return progressRange;
     if (book.audioReadyChapters > 0 && book.audioReadyChapters < total) {
       const all = getChapterScope(book, total, 1);
@@ -81,9 +86,40 @@ export function BookCastWorkspace({
     }
     return { start: currentChapter, end: currentChapter };
   });
-  const [range, setRange] = useState(() => (watchingProgress && scrollTop === undefined ? undefined : draft?.range) ?? defaultRange);
+  const [range, setRange] = useState(() => (chapterIndex || (watchingProgress && scrollTop === undefined) ? undefined : draft?.range) ?? defaultRange);
   const [proposedCast, setProposedCast] = useState(draft?.proposedCast ?? null);
   const cast = book.cast.length ? book.cast : proposedCast ?? getBookCast(book);
+  const latestCast = useRef(cast);
+  latestCast.current = cast;
+  const analysis = useRef<AbortController | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  useEffect(() => () => analysis.current?.abort(), []);
+
+  const analyze = async () => {
+    if (analysis.current) return;
+    const controller = new AbortController();
+    analysis.current = controller;
+    setAnalyzing(true);
+    try {
+      const analyzed = await identifyCast(book, getChapterScope(book, range.end, range.start), cast, controller.signal);
+      if (controller.signal.aborted) return;
+      const latest = latestCast.current;
+      const merged = analyzed.map((role) => {
+        const original = cast.find((entry) => entry.id === role.id);
+        const edited = latest.find((entry) => entry.id === role.id);
+        return edited && edited !== original ? edited : role;
+      });
+      onSaveCast(book.id, merged);
+      onShowToast(merged.length > 1 ? `已整理 ${merged.length - 1} 个角色` : '未识别到有明确台词的角色，可使用旁白');
+    } catch (error) {
+      if (!controller.signal.aborted) onShowToast(error instanceof Error ? error.message : '角色识别失败');
+    } finally {
+      if (!controller.signal.aborted) {
+        analysis.current = null;
+        setAnalyzing(false);
+      }
+    }
+  };
   const requestedRole = charId ? cast.find((role) => role.id === charId) : undefined;
   const [expandedRole, setExpandedRole] = useState<string | null>(requestedRole?.id ?? draft?.expandedRole ?? null);
   const voicesRef = useRef<HTMLElement>(null);
@@ -124,10 +160,10 @@ export function BookCastWorkspace({
     : cached > 0
       ? `待配 ${unqueued} 章`
       : `${selected.length} 章`;
+  const failed = task.find((chapter) => chapter.generationError);
   const action = isResuming ? `继续合成剩余 ${unqueued} 章`
-    : unqueued > 0 ? '开始生成并收听' : cached < selected.length ? '边合成边听' : '收听所选章节';
-  const estimatedCost = !isResuming && unqueued > 0 ? `¥${(unqueued * 0.28).toFixed(2)}` : null;
-  const singleFooterAction = !estimatedCost && !(isResuming && cached > 0);
+    : unqueued > 0 ? '开始生成并收听' : cached < selected.length ? '查看合成并等待收听' : '收听所选章节';
+  const singleFooterAction = !(isResuming && cached > 0);
 
   const chooseVoice = (role: CastCharacter, voice: VoiceAlternative) => {
     if (voice.id === role.voiceId) return;
@@ -167,6 +203,7 @@ export function BookCastWorkspace({
             <p className="cast-section__note">
               {(taskRange.start !== 1 || taskRange.end !== total) && `${scopeLabel(taskRange)} · `}已合成 {completed}/{task.length} 章
             </p>
+            {failed && <p className="cast-section__note" role="status">{failed.generationError}</p>}
           </section>
         )}
 
@@ -183,6 +220,9 @@ export function BookCastWorkspace({
         <section ref={voicesRef} className="cast-section agent-glass lg-plaque" aria-labelledby="cast-roles-title">
           <div className="cast-section__head">
             <h4 id="cast-roles-title">角色声线</h4>
+            <button type="button" className="btn-well lg-well btn-well--sm" disabled={analyzing} onClick={() => void analyze()}>
+              {analyzing ? '识别中…' : '识别角色'}
+            </button>
           </div>
           <div className="cast-roles">
             {cast.map((role) => {
@@ -213,7 +253,7 @@ export function BookCastWorkspace({
                             <strong>{voice.name}</strong>
                             <span className="hairline-row__desc">{voice.styleSummary}</span>
                           </div>
-                          <VoicePreview active={auditioningId === voice.id} label={`试听 ${voice.name}`} onClick={() => onAudition(voice.id, voice.toneHz, voice.cadence)} />
+                          <VoicePreview active={auditioningId === voice.id} label={`试听 ${voice.name}`} onClick={() => onAudition(voice)} />
                           <button type="button" className={`pill-select-btn lg-well${current ? ' is-selected lg-state' : ''}`}
                             aria-label={`${current ? '当前' : '选用'} ${voice.name}`} aria-pressed={current} onClick={() => chooseVoice(role, voice)}>
                             {current ? '当前' : '选用'}
@@ -234,14 +274,14 @@ export function BookCastWorkspace({
           <button
             type="button"
             className="btn-primary btn-full cast-workspace__solo-btn"
-            onClick={() => onStart(book.id, range, cast)}
+            disabled={analyzing}
+            onClick={() => isResuming ? onResume(book.id) : onStart(book.id, range, cast)}
           >
             {action}
           </button>
         ) : (
           <div className="cast-workspace__actions agent-glass lg-plaque">
-            {estimatedCost && <strong className="cast-workspace__estimate" aria-label={`预计费用 ${estimatedCost}`}>{estimatedCost}</strong>}
-            <button type="button" className="btn-primary btn-full"
+            <button type="button" className="btn-primary btn-full" disabled={analyzing}
               onClick={() => isResuming ? onResume(book.id) : onStart(book.id, range, cast)}>{action}</button>
             {isResuming && cached > 0 && <button type="button" className="btn-well lg-well" onClick={() => onListen(book.id)}>收听</button>}
           </div>
