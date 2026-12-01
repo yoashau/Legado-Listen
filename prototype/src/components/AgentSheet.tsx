@@ -1,6 +1,6 @@
 import { planAgentOperations, type AgentOperation, type AgentSession } from '../data/agentOperations';
 import type { BookSource, SourceBook } from '../data/bookSources';
-import { answerReadingQuestion } from '../data/agentModel';
+import { answerGreeting, answerReadingQuestion, isGreeting } from '../data/agentModel';
 import { searchCatalog, type AISettings, type CatalogBook } from '../data/services';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BookItem, ChapterRange, ColorMode } from '../data/mockData';
@@ -302,6 +302,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
     const context = conversationContextRef.current;
     const previousBook = context?.activeBookId === activeBook.id ? books.find((book) => book.id === context.toolBookId) : undefined;
     const book = hasBooks ? previousBook ?? activeBook : undefined;
+    const greeting = isGreeting(text);
     const isReadingQuestion = /总结|摘要|回忆前文|剧情|解释|出场人物|人物关系|梳理人物|前文设定/.test(text);
     const response = resolveAgentIntent(text, books, book);
     const tool = response.action?.tool;
@@ -348,6 +349,11 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
     const recent = answered.current.filter((turn) => turn.bookId === questionBook?.id).slice(-3);
     setTurns((current) => [...current, { id, prompt: text, reply: isReadingQuestion ? '正在读取上下文…' : '正在理解你的请求…' }]);
     const run = async () => {
+      if (greeting) {
+        const reply = await answerGreeting(text, controller.signal);
+        if (!controller.signal.aborted) update(reply);
+        return;
+      }
       if (isReadingQuestion) {
         const { reply } = await answerReadingQuestion(text, questionBook, recent, controller.signal);
         if (controller.signal.aborted) return;

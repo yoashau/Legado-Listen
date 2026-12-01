@@ -37,3 +37,11 @@ export async function answerReadingQuestion(
   );
   return { reply };
 }
+
+export function isGreeting(prompt: string) {
+  return /^(?:你们?好|您好|嗨|嘿|哈[啰喽罗]|早上好|中午好|晚上好|hi|hello|hey)[呀啊哦哈\s。！？!?,，～~]*$/iu.test(prompt);
+}
+
+export async function answerGreeting(prompt: string, signal: AbortSignal) {
+  return askModel('你是 Legado 阅读助手。自然、简短地回应用户的问候。可以简单提到读书或听书。只返回普通文本。', prompt, false, signal);
+}

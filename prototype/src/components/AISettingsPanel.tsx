@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { getAISettings, removeAIKey, saveAIKey, testAIService, type AISettings } from '../data/services';
+import defaults from '../data/modelDefaults.json';
+import { getAISettings, removeAIKey, resetAIModels, saveAIKey, saveAIModels, testAIService, type AIModels, type AISettings } from '../data/services';
 import { useObjectUrl } from './useObjectUrl';
 
 export function AISettingsPanel({ onStatus }: { onStatus: (settings: AISettings) => void }) {
   const [settings, setSettings] = useState<AISettings | null>(null);
   const [draft, setDraft] = useState('');
+  const [models, setModels] = useState<AIModels>(defaults);
+  const [modelNotice, setModelNotice] = useState('');
+  const [modelError, setModelError] = useState('');
   const [show, setShow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
@@ -31,6 +35,7 @@ export function AISettingsPanel({ onStatus }: { onStatus: (settings: AISettings)
     const controller = new AbortController();
     void getAISettings(controller.signal).then((value) => {
       setSettings(value);
+      setModels({ chatModel: value.chatModel ?? defaults.chatModel, speechModel: value.speechModel ?? defaults.speechModel });
       onStatus(value);
     }).catch(() => {
       if (!controller.signal.aborted) setError('读取 AI 设置失败，请重新打开');
@@ -80,6 +85,41 @@ export function AISettingsPanel({ onStatus }: { onStatus: (settings: AISettings)
     }
   }
 
+  const updateModel = (field: keyof AIModels, value: string) => {
+    setModels((current) => ({ ...current, [field]: value }));
+    setModelNotice('');
+    setModelError('');
+    if (field === 'speechModel') {
+      player.current?.pause();
+      setSample(null);
+      setPlaying(false);
+    }
+    setTests((current) => ({ ...current, [field === 'chatModel' ? 'chat' : 'speech']: '' }));
+  };
+
+  async function saveModels(reset = false) {
+    setModelNotice('');
+    setModelError('');
+    setSaving(true);
+    try {
+      const value = reset ? await resetAIModels() : await saveAIModels(models);
+      setSettings(value);
+      setModels({ chatModel: value.chatModel, speechModel: value.speechModel });
+      onStatus(value);
+      if (reset) {
+        setTests({ chat: '', speech: '' });
+        player.current?.pause();
+        setSample(null);
+        setPlaying(false);
+      }
+      setModelNotice(reset ? '已恢复默认模型。' : '模型已保存。');
+    } catch (failure) {
+      setModelError(failure instanceof Error ? failure.message : '保存模型失败');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function test(service: 'chat' | 'speech') {
     if (controllers.current.has(service)) return;
     const controller = new AbortController();
@@ -87,10 +127,11 @@ export function AISettingsPanel({ onStatus }: { onStatus: (settings: AISettings)
     setTests((current) => ({ ...current, [service]: '测试中…' }));
     if (service === 'speech') { setSample(null); setPlaying(false); }
     try {
-      const audio = await testAIService(service, draft, controller.signal);
+      const model = service === 'chat' ? models.chatModel : models.speechModel;
+      const result = await testAIService(service, draft, model, controller.signal);
       if (controller.signal.aborted) return;
-      setTests((current) => ({ ...current, [service]: '连接成功' }));
-      if (audio) setSample(audio);
+      setTests((current) => ({ ...current, [service]: result.model ? `连接成功 · ${result.model}` : '连接成功' }));
+      if (result.audio) setSample(result.audio);
     } catch (failure) {
       if (!controller.signal.aborted) setTests((current) => ({
         ...current, [service]: failure instanceof Error ? failure.message : '测试失败',
@@ -102,6 +143,9 @@ export function AISettingsPanel({ onStatus }: { onStatus: (settings: AISettings)
 
   const configured = settings && settings.source !== 'none';
   const testing = Object.values(tests).includes('测试中…');
+  const modelBusy = saving || testing || !settings;
+  const dirtyModels = Boolean(settings && (models.chatModel.trim() !== settings.chatModel || models.speechModel.trim() !== settings.speechModel));
+  const canTest = !saving && Boolean(configured || draft.trim());
   return (
     <>
       <section className="manage-card agent-glass lg-plaque">
@@ -135,27 +179,49 @@ export function AISettingsPanel({ onStatus }: { onStatus: (settings: AISettings)
       </section>
 
       <section className="manage-card agent-glass lg-plaque">
-        <h3>连接测试</h3>
-        <div className="hairline-list">
-          <div className="hairline-row">
-            <div className="hairline-row__main"><strong>OpenAI 对话</strong><span className="hairline-row__desc">GPT-4.1 mini</span></div>
-            <button type="button" className="btn-well lg-well btn-well--sm" disabled={(!configured && !draft.trim()) || saving || tests.chat === '测试中…'} onClick={() => void test('chat')}>测试 OpenAI</button>
+        <div className="manage-row">
+          <h3>模型 ID</h3>
+          <a href="https://openrouter.ai/models" target="_blank" rel="noreferrer" className="btn-well lg-well btn-well--sm manage-link">查找模型 ↗</a>
+        </div>
+        <p>填入 OpenRouter 的完整 ID。Gemini 仅走 Google AI Studio。测试使用当前输入，保存后应用到阅读助手和配音。</p>
+        <form className="manage-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (!modelBusy) void saveModels();
+        }}>
+          <label htmlFor="openrouter-chat-model">对话模型 ID</label>
+          <input id="openrouter-chat-model" className="manage-input lg-well" autoComplete="off" autoCapitalize="none"
+            spellCheck={false} maxLength={150} value={models.chatModel} disabled={modelBusy}
+            placeholder={defaults.chatModel} onChange={(event) => updateModel('chatModel', event.target.value)} />
+          <div className="manage-actions">
+            <button type="button" className="btn-well lg-well btn-well--sm"
+              disabled={!canTest || !models.chatModel.trim() || tests.chat === '测试中…'} onClick={() => void test('chat')}>测试对话模型</button>
           </div>
-          {tests.chat && <p role="status">OpenAI · {tests.chat}</p>}
-          <div className="hairline-row">
-            <div className="hairline-row__main"><strong>Gemini 语音</strong><span className="hairline-row__desc">Google AI Studio · Gemini 3.8 Flash TTS</span></div>
-            <button type="button" className="btn-well lg-well btn-well--sm" disabled={(!configured && !draft.trim()) || saving || tests.speech === '测试中…'} onClick={() => void test('speech')}>测试 Gemini</button>
+          {tests.chat && <p role="status">对话 · {tests.chat}</p>}
+          <label htmlFor="openrouter-speech-model">语音模型 ID</label>
+          <input id="openrouter-speech-model" className="manage-input lg-well" autoComplete="off" autoCapitalize="none"
+            spellCheck={false} maxLength={150} value={models.speechModel} disabled={modelBusy}
+            placeholder={defaults.speechModel} onChange={(event) => updateModel('speechModel', event.target.value)} />
+          <div className="manage-actions">
+            <button type="button" className="btn-well lg-well btn-well--sm"
+              disabled={!canTest || !models.speechModel.trim() || tests.speech === '测试中…'} onClick={() => void test('speech')}>测试语音模型</button>
           </div>
-          {tests.speech && <p role="status">Gemini · {tests.speech}</p>}
+          {tests.speech && <p role="status">语音 · {tests.speech}</p>}
           {audioUrl && (
             <div className="manage-sample">
-              <audio ref={player} src={audioUrl} preload="metadata" aria-label="Gemini 试听音频"
+              <audio ref={player} src={audioUrl} preload="metadata" aria-label="模型试听音频"
                 onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
               <button type="button" className={`btn-well lg-well btn-well--sm${playing ? ' lg-state' : ''}`}
                 aria-pressed={playing} onClick={playSample}>{playing ? '暂停样音' : '播放样音'}</button>
             </div>
           )}
-        </div>
+          <div className="manage-actions">
+            <button type="submit" className="btn-primary" disabled={modelBusy || !dirtyModels || !models.chatModel.trim() || !models.speechModel.trim()}>保存模型</button>
+            <button type="button" className="btn-well lg-well" disabled={modelBusy}
+              onClick={() => void saveModels(true)}>恢复默认模型</button>
+          </div>
+        </form>
+        {modelNotice && <p role="status">{modelNotice}</p>}
+        {modelError && <p role="alert" className="manage-error">{modelError}</p>}
       </section>
       <section className="manage-card agent-glass lg-plaque">
         <h3>隐私</h3>

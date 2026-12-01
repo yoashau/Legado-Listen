@@ -60,7 +60,7 @@ export async function clearStoredAudio(): Promise<void> {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('data', 'readwrite');
     const store = transaction.objectStore('data');
-    for (const prefix of ['chapter:', 'speech-plan-', 'gemini-3.8-pcm:']) {
+    for (const prefix of ['chapter:', 'speech-plan-', 'gemini-3.8-pcm:', 'speech-pcm-v1:']) {
       store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'));
     }
     transaction.oncomplete = () => resolve();

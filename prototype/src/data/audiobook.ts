@@ -1,6 +1,7 @@
 import type { BookItem, CastCharacter, ChapterItem, DialogueCue, VoiceAlternative } from './mockData';
 import { getChapterParagraphs } from './readerContent';
-import { askModel, pcmToWave, PCM_BYTES_PER_SECOND, synthesize } from './services';
+import defaults from './modelDefaults.json';
+import { askModel, getAISettings, pcmToWave, PCM_BYTES_PER_SECOND, synthesize, unwrapModelJson } from './services';
 import { readStored, writeStored } from './storage';
 
 const voices = [
@@ -59,7 +60,7 @@ export async function identifyCast(book: BookItem, chapters: ChapterItem[], prev
       samples: samples.map((item) => ({ ...item, text: item.text.slice(0, sampleSize) })),
     }), true, signal,
   );
-  const result = JSON.parse(raw).characters;
+  const result = JSON.parse(unwrapModelJson(raw)).characters;
   if (!Array.isArray(result)) throw new Error('助手未返回有效的角色列表');
   const roles = [previous.find((role) => role.roleType === 'narrator') ?? defaultNarrator(book.id)];
   for (const [index, item] of result.slice(0, 12).entries()) {
@@ -120,7 +121,7 @@ function splitForSpeech(paragraphs: string[]) {
 
 type SpeechLine = { text: string; characterId: string; voice: string; voiceName: string };
 
-async function planChapter(book: BookItem, chapter: ChapterItem, signal: AbortSignal): Promise<SpeechLine[]> {
+async function planChapter(book: BookItem, chapter: ChapterItem, signal: AbortSignal, chatModel: string): Promise<SpeechLine[]> {
   const cast = book.cast;
   const narrator = cast.find((role) => role.roleType === 'narrator') ?? defaultNarrator(book.id);
   const parts = splitForSpeech(chapterText(book, chapter));
@@ -138,9 +139,9 @@ async function planChapter(book: BookItem, chapter: ChapterItem, signal: AbortSi
           parts: parts.slice(Math.max(0, start - 2), end + 2).map((part, i) => ({
             index: Math.max(0, start - 2) + i, ...part,
           })),
-        }), true, signal,
+        }), true, signal, chatModel,
       );
-      const assignments = JSON.parse(raw).speakers;
+      const assignments = JSON.parse(unwrapModelJson(raw)).speakers;
       if (!assignments || typeof assignments !== 'object' || Array.isArray(assignments)) {
         throw new Error('助手未返回有效的对白归属');
       }
@@ -169,31 +170,38 @@ async function cacheId(namespace: string, value: string) {
   return namespace + ':' + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function cachedSpeech(text: string, voice: string, signal: AbortSignal) {
-  const id = await cacheId('gemini-3.8-pcm', JSON.stringify([voice, text]));
+async function cachedSpeech(text: string, voice: string, signal: AbortSignal, model: string) {
+  const id = model === defaults.speechModel
+    ? await cacheId('gemini-3.8-pcm', JSON.stringify([voice, text]))
+    : await cacheId('speech-pcm-v1', JSON.stringify([model, voice, text]));
   const load = async () => {
     signal.throwIfAborted();
     const cached = await readStored<ArrayBuffer>(id);
     if (cached) return cached;
-    const pcm = await synthesize(text, voice, signal);
+    const pcm = await synthesize(text, voice, signal, model);
     await writeStored(id, pcm);
     return pcm;
   };
   return navigator.locks ? navigator.locks.request(id, { signal }, load) : load();
 }
 
-export function auditionSpeech(voice: VoiceAlternative, signal: AbortSignal) {
-  return cachedSpeech('你好。夜色渐深，故事才刚刚开始。', speechVoice(voice), signal);
+export async function auditionSpeech(voice: VoiceAlternative, signal: AbortSignal) {
+  const { speechModel } = await getAISettings(signal);
+  return cachedSpeech('你好。夜色渐深，故事才刚刚开始。', speechVoice(voice), signal, speechModel);
 }
 
 export async function generateChapter(book: BookItem, chapter: ChapterItem, onProgress: (percent: number) => void, signal: AbortSignal) {
-  const key = await cacheId('speech-plan-v2', JSON.stringify([
+  const { chatModel, speechModel } = await getAISettings(signal);
+  const inputs = [
     book.id, chapter.index, chapterText(book, chapter), book.cast.map(({ id, name, voiceId, voiceName, aliases }) => [id, name, voiceId, voiceName, aliases]),
-  ]));
+  ];
+  const key = chatModel === defaults.chatModel && speechModel === defaults.speechModel
+    ? await cacheId('speech-plan-v2', JSON.stringify(inputs))
+    : await cacheId('speech-plan-v3', JSON.stringify([chatModel, speechModel, ...inputs]));
   let lines = await readStored<SpeechLine[]>(key);
   signal.throwIfAborted();
   if (!lines) {
-    lines = await planChapter(book, chapter, signal);
+    lines = await planChapter(book, chapter, signal, chatModel);
     await writeStored(key, lines);
   }
   const pcm: ArrayBuffer[] = [];
@@ -202,7 +210,7 @@ export async function generateChapter(book: BookItem, chapter: ChapterItem, onPr
   onProgress(5);
   for (const [i, line] of lines.entries()) {
     signal.throwIfAborted();
-    const bytes = await cachedSpeech(line.text, line.voice, signal);
+    const bytes = await cachedSpeech(line.text, line.voice, signal, speechModel);
     pcm.push(bytes);
     const endSec = durationSec + bytes.byteLength / PCM_BYTES_PER_SECOND;
     cues.push({ startSec: durationSec, endSec, text: line.text, characterId: line.characterId, voiceName: line.voiceName });

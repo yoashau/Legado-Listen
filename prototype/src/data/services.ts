@@ -16,15 +16,15 @@ async function post(route: string, body: object, signal?: AbortSignal) {
   });
 }
 
-export async function askModel(system: string, input: string, json = false, signal?: AbortSignal): Promise<string> {
-  const response = await post('chat', { system, input, json }, signal);
+export async function askModel(system: string, input: string, json = false, signal?: AbortSignal, model?: string): Promise<string> {
+  const response = await post('chat', { system, input, json, model }, signal);
   return (await response.json()).content;
 }
 
 export const PCM_BYTES_PER_SECOND = 48_000;
 
-export async function synthesize(input: string, voice: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-  const response = await post('speech', { input, voice }, signal);
+export async function synthesize(input: string, voice: string, signal?: AbortSignal, model?: string): Promise<ArrayBuffer> {
+  const response = await post('speech', { input, voice, model }, signal);
   return response.arrayBuffer();
 }
 
@@ -60,7 +60,12 @@ export async function downloadCatalogBook(id: string): Promise<string> {
   return (await (await request('book?id=' + encodeURIComponent(id))).json()).text;
 }
 
-export interface AISettings {
+export interface AIModels {
+  chatModel: string;
+  speechModel: string;
+}
+
+export interface AISettings extends AIModels {
   source: 'saved' | 'environment' | 'none';
 }
 
@@ -80,7 +85,26 @@ export async function removeAIKey(): Promise<AISettings> {
   return (await request('settings', { method: 'DELETE' })).json();
 }
 
-export async function testAIService(service: 'chat' | 'speech', key: string, signal?: AbortSignal) {
-  const response = await post('settings/test', { service, key: key.trim() || undefined }, signal);
-  return service === 'speech' ? pcmToWave([await response.arrayBuffer()]) : null;
+export async function saveAIModels(models: AIModels): Promise<AISettings> {
+  return (await request('settings/models', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(models),
+  })).json();
+}
+
+export async function resetAIModels(): Promise<AISettings> {
+  return (await request('settings/models', { method: 'DELETE' })).json();
+}
+
+export async function testAIService(service: 'chat' | 'speech', key: string, model: string, signal?: AbortSignal) {
+  const response = await post('settings/test', { service, key: key.trim() || undefined, model: model.trim() }, signal);
+  if (service === 'speech') return { audio: pcmToWave([await response.arrayBuffer()]) };
+  const data = await response.json();
+  return { model: data.model as string };
+}
+
+export function unwrapModelJson(text: string) {
+  const trimmed = text.trim();
+  return /^```(?:json)?\s*([\s\S]+?)\s*```$/i.exec(trimmed)?.[1].trim() ?? trimmed;
 }
