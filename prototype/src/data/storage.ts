@@ -54,3 +54,32 @@ export function usePreference<T>(key: string, initial: () => T) {
   useEffect(() => writePreference(key, value), [key, value]);
   return [value, setValue] as const;
 }
+
+export async function clearStoredAudio(): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('data', 'readwrite');
+    const store = transaction.objectStore('data');
+    for (const prefix of ['chapter:', 'speech-plan-', 'gemini-3.8-pcm:']) {
+      store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+export function saveDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename.replace(/[\\/:*?"<>|]/g, '_');
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadChapterAudio(audioKey: string, filename: string) {
+  const audio = await readStored<Blob>(audioKey);
+  if (!audio) throw new Error('找不到本章音频，可重新配音');
+  saveDownload(audio, filename + '.wav');
+}

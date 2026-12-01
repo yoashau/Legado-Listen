@@ -6,6 +6,7 @@ export interface BookSynthesisSummary {
   completed: number;
   remaining: number;
   running: boolean;
+  paused: boolean;
   finished: boolean;
 }
 
@@ -19,9 +20,10 @@ export function getBookSynthesisSummary(book: BookItem): BookSynthesisSummary | 
   const scope = getChapterScope(book, range.end, range.start);
   if (!scope.length) return null;
   const completed = scope.filter((ch) => ch.status === 'ready').length;
-  const running = scope.some((ch) => ch.generationScheduled && ch.status !== 'ready');
+  const paused = Boolean(book.generationPaused && scheduled.length);
+  const running = !paused && scope.some((ch) => ch.generationScheduled && ch.status !== 'ready');
   const remaining = scope.filter(
-    (ch) => ch.status !== 'ready' && ch.status !== 'generating' && !ch.generationScheduled
+    (ch) => ch.status !== 'ready' && (paused || (ch.status !== 'generating' && !ch.generationScheduled))
   ).length;
   return {
     range,
@@ -29,6 +31,7 @@ export function getBookSynthesisSummary(book: BookItem): BookSynthesisSummary | 
     completed,
     remaining,
     running,
+    paused,
     finished: completed === scope.length,
   };
 }
@@ -71,4 +74,24 @@ export function enqueueChapters(
     });
   }
   return { ...book, chapters: [...byIndex.values()].sort((a, b) => a.index - b.index) };
+}
+
+export function bookWithoutAudio(book: BookItem): BookItem {
+  return {
+    ...book,
+    audioReadyChapters: 0,
+    hasMultiVoice: false,
+    lastCastRange: undefined,
+    generationPaused: undefined,
+    listeningChapterIndex: undefined,
+    chapters: book.chapters.map((chapter) => ({
+      ...chapter,
+      audioKey: undefined,
+      cues: undefined,
+      status: 'queued',
+      genPercent: undefined,
+      generationScheduled: false,
+      generationError: undefined,
+    })),
+  };
 }

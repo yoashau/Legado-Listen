@@ -6,7 +6,9 @@ export type SearchMode = 'direct' | 'ai';
 export type CastFocus = 'voices' | 'progress' | 'resume';
 
 export type AgentTool =
-  | { view: 'appearance' | 'cast-picker' }
+  | { view: 'settings'; section?: 'ai' | 'preferences' }
+  | { view: 'cast-picker' | 'sources' | 'tasks' }
+  | { view: 'book-details'; bookId: string }
   | { view: 'cast'; bookId: string; focus?: CastFocus; charId?: string; chapterIndex?: number }
   | { view: 'book-search'; mode: SearchMode; query: string };
 
@@ -21,7 +23,7 @@ export interface AgentReply {
 export const AGENT_COMMANDS = [
   { view: 'cast', label: '配音', alias: 'cast' },
   { view: 'book-search', label: '找书', alias: 'search' },
-  { view: 'appearance', label: '外观', alias: 'appearance' },
+  { view: 'settings', label: '设置', alias: 'settings' },
 ] as const;
 
 export type CommandView = typeof AGENT_COMMANDS[number]['view'];
@@ -68,6 +70,10 @@ export function resolveAgentIntent(text: string, books: BookItem[], contextBook?
     };
   }
 
+  if (/OpenRouter|API[\s-]*(?:密钥|key|设置)|AI[\s-]*设置|模型(?:设置|配置)|怎么.*(?:密钥|API)/i.test(text)) {
+    return { reply: '在设置里粘贴 OpenRouter API 密钥，然后保存或测试连接。', action: { label: '打开设置', tool: { view: 'settings' } } };
+  }
+
   const dark = /深色|暗色|暗黑|夜间模式|暗一点/.test(text);
   const light = /浅色|亮色|日间模式|亮一点/.test(text);
   if (dark || light || /外观|玻璃|护眼/.test(text)) {
@@ -75,7 +81,7 @@ export function resolveAgentIntent(text: string, books: BookItem[], contextBook?
     return {
       reply: preference ? `现在用${dark ? '深色' : '浅色'}模式。` : '可以在这里切换浅色和深色。',
       preference,
-      action: { label: '查看外观', tool: { view: 'appearance' } },
+      action: { label: '查看设置', tool: { view: 'settings', section: 'preferences' } },
     };
   }
 

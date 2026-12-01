@@ -7,6 +7,7 @@ import './styles/navigation.css';
 import './styles/agent.css';
 import './styles/player.css';
 import './styles/reader.css';
+import './styles/management.css';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(

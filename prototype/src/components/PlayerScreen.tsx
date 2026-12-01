@@ -1,3 +1,4 @@
+import { PLAY_SPEEDS as SPEEDS, SLEEP_TIMERS as TIMERS } from '../data/agentOperations';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BookItem, ChapterItem, DialogueCue } from '../data/mockData';
 import { formatTime } from '../data/mockData';
@@ -55,8 +56,6 @@ interface PlayerScreenProps {
   onRetryChapter: (bookId: string, chapterIndex: number) => void;
 }
 
-const SPEEDS = [0.8, 1.0, 1.2, 1.5, 1.8];
-const TIMERS = ['关闭', '15 分钟', '30 分钟', '播完本章'];
 const TIMER_PILL_LABELS: Record<string, string> = {
   关闭: '定时',
   '15 分钟': '15分',

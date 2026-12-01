@@ -1,4 +1,7 @@
 import React from 'react';
+import { Settings2, LibraryBig, ListTodo, Ellipsis } from 'lucide-react';
+import type { BookSource } from '../data/bookSources';
+import type { AgentTool } from '../data/agentIntent';
 import { getBookSynthesisSummary } from '../data/chapterQueue';
 import type {
   BookItem,
@@ -25,6 +28,10 @@ interface BookshelfScreenProps {
   playingBookId: string;
   isPlaying: boolean;
   emptyMode: boolean;
+  needsAISetup: boolean;
+  gutenberg: boolean;
+  bookSources: BookSource[];
+  onOpenTool: (tool: AgentTool) => void;
   dismissedRecoveryIds: readonly string[];
   onSelectBook: (bookId: string) => void;
   onContinueListening: (bookId?: string) => void;
@@ -51,6 +58,10 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
   playingBookId,
   isPlaying,
   emptyMode,
+  needsAISetup,
+  gutenberg,
+  bookSources,
+  onOpenTool,
   dismissedRecoveryIds,
   onSelectBook,
   onContinueListening,
@@ -64,6 +75,14 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
 }) => {
   const localBookInputRef = React.useRef<HTMLInputElement>(null);
 
+  const importInput = (
+    <input ref={localBookInputRef} type="file" accept=".txt,.epub,text/plain,application/epub+zip"
+      aria-label="导入 TXT 或 EPUB" hidden onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) onImportLocalBook(file);
+      }} />
+  );
   const isEmpty = emptyMode || books.length === 0;
   const showEmptyCanvas = isEmpty && activeTab !== 'discover';
   const scrollClassName = [
@@ -95,6 +114,7 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
         {icon}
       </div>
       <h2 className="editorial-card__title">{title}</h2>
+      {activeTab === 'bookshelf' && <button type="button" className="btn-primary btn-full" onClick={() => localBookInputRef.current?.click()}>导入 TXT 或 EPUB</button>}
       <button
         type="button"
         className="btn-well lg-well btn-full"
@@ -114,16 +134,16 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
       <div className={scrollClassName}>
         <header className="screen-header">
           <h1 className="screen-title">发现</h1>
-          <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => localBookInputRef.current?.click()}>
-            <ImportIcon size={14} />
-            <span>导入</span>
-          </button>
-          <input ref={localBookInputRef} type="file" accept=".txt,.epub,text/plain,application/epub+zip" aria-label="导入 TXT 或 EPUB" hidden onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = '';
-            if (file) onImportLocalBook(file);
-          }} />
+          <div className="header-actions">
+            <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenTool({ view: 'sources' })}>
+              <LibraryBig size={14} aria-hidden="true" /><span>书源</span>
+            </button>
+            <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => localBookInputRef.current?.click()}>
+              <ImportIcon size={14} /><span>导入</span>
+            </button>
+          </div>
         </header>
+        {importInput}
 
         <div className="shelf-state-enter">
           <button
@@ -135,8 +155,9 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
             <span className="discover-search-trigger__placeholder">搜书名或作者</span>
           </button>
 
+          {(gutenberg || bookSources.some((source) => source.enabled)) && (
           <section aria-label="书源列表" className="surface-card list-card">
-            {DISCOVER_CATALOG.map((item) => (
+            {gutenberg && DISCOVER_CATALOG.map((item) => (
               <div key={item.title} className="list-row">
                 <button type="button" className="list-row__trigger" onClick={() => onOpenAgentSearch(item.title)}>
                   <div className="list-row__main">
@@ -150,7 +171,19 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
                 </button>
               </div>
             ))}
+            {bookSources.filter((source) => source.enabled).map((source) => (
+              <div key={source.id} className="list-row">
+                <button type="button" className="list-row__trigger" onClick={() => onOpenAgentSearch(source.name)}>
+                  <div className="list-row__main">
+                    <div className="list-row__title-line"><strong>{source.name}</strong></div>
+                    <span className="list-row__desc">{source.books.length} 本</span>
+                  </div>
+                  <ChevronRightIcon size={14} />
+                </button>
+              </div>
+            ))}
           </section>
+          )}
         </div>
       </div>
     );
@@ -247,10 +280,14 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
       <div className={scrollClassName}>
         <header className="screen-header">
           <h1 className="screen-title">听书</h1>
-          <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenAgentWithIntent('新建配音')}>
-            <AgentSparkIcon size={14} />
-            <span>配音</span>
-          </button>
+          <div className="header-actions">
+            <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenTool({ view: 'tasks' })}>
+              <ListTodo size={14} aria-hidden="true" /><span>任务</span>
+            </button>
+            <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenAgentWithIntent('新建配音')}>
+              <AgentSparkIcon size={14} /><span>配音</span>
+            </button>
+          </div>
         </header>
 
         {isEmpty ? (
@@ -285,12 +322,17 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
     <div className={scrollClassName}>
       <header className="screen-header">
         <h1 className="screen-title">书架</h1>
-        <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenAgentSearch('')}>
-          <SearchIcon size={14} />
-          <span>找书</span>
-        </button>
+        <div className="header-actions">
+          <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenAgentSearch('')}>
+            <SearchIcon size={14} /><span>找书</span>
+          </button>
+          <button type="button" className="header-pill lg-surface lg-live lg-lens lg-lens--dock" onClick={() => onOpenTool({ view: 'settings' })}>
+            <Settings2 size={14} aria-hidden="true" /><span>{needsAISetup ? 'AI 设置' : '设置'}</span>
+          </button>
+        </div>
       </header>
 
+      {importInput}
       {isEmpty ? (
         renderEmptyStateCard({
           stateKey: 'empty',
@@ -313,6 +355,8 @@ export const BookshelfScreen = React.memo<BookshelfScreenProps>(({
               <div className="hero-book-info">
                 <div className="hero-head-line">
                   <h2 className="hero-title">{activeBook.title}</h2>
+                  <button className="hero-detail-btn lg-well" type="button" aria-label={`查看《${activeBook.title}》详情`}
+                    onClick={() => onOpenTool({ view: 'book-details', bookId: activeBook.id })}><Ellipsis size={16} aria-hidden="true" /></button>
                   <span className="hero-progress-pct">{activeBook.readPercent}%</span>
                 </div>
 

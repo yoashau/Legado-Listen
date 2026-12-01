@@ -25,6 +25,7 @@ interface BookCastWorkspaceProps {
   scrollTop?: number;
   onScroll: () => void;
   onPickBook: () => void;
+  onConfigureAI?: () => void;
   auditioningId: string | null;
   onAudition: (voice: VoiceAlternative) => void;
   onSaveCast: (bookId: string, cast: CastCharacter[]) => void;
@@ -52,7 +53,7 @@ function VoicePreview({ active, label, onClick }: { active: boolean; label: stri
 
 export function BookCastWorkspace({
   book, focus, charId, chapterIndex, draft, onSaveDraft, bodyRef, bodyClassName, scrollTop, onScroll, onPickBook,
-  auditioningId, onAudition, onStopAudition, onToggleLock, onSelectVoice, onResume, onStart, onListen, onSaveCast, onShowToast,
+  onConfigureAI, auditioningId, onAudition, onStopAudition, onToggleLock, onSelectVoice, onResume, onStart, onListen, onSaveCast, onShowToast,
 }: BookCastWorkspaceProps) {
   const total = book.totalChapters;
   const currentChapter = Math.max(1, Math.min(book.currentChapterIndex, total));
@@ -148,20 +149,20 @@ export function BookCastWorkspace({
       && !synthesisTask?.running
       && range.start === progressRange.start
       && range.end === progressRange.end
-      && unqueued > 0
+      && (unqueued > 0 || book.generationPaused)
   );
   const taskRange = progressRange ?? (watchingProgress ? { start: 1, end: total } : null);
   const task = taskRange ? getChapterScope(book, taskRange.end, taskRange.start) : [];
   const completed = task.filter((chapter) => chapter.status === 'ready').length;
-  const running = task.some((chapter) => chapter.generationScheduled && chapter.status !== 'ready');
-  const progressStatus = running ? '合成中' : completed === task.length ? '已完成' : '待继续';
+  const running = !book.generationPaused && task.some((chapter) => chapter.generationScheduled && chapter.status !== 'ready');
+  const progressStatus = running ? '合成中' : book.generationPaused ? '已暂停' : completed === task.length ? '已完成' : '待继续';
   const scopeMeta = unqueued === 0
     ? (cached === selected.length ? '已有声' : '队列中')
     : cached > 0
       ? `待配 ${unqueued} 章`
       : `${selected.length} 章`;
   const failed = task.find((chapter) => chapter.generationError);
-  const action = isResuming ? `继续合成剩余 ${unqueued} 章`
+  const action = isResuming ? `继续合成剩余 ${selected.length - cached} 章`
     : unqueued > 0 ? '开始生成并收听' : cached < selected.length ? '查看合成并等待收听' : '收听所选章节';
   const singleFooterAction = !(isResuming && cached > 0);
 
@@ -215,6 +216,12 @@ export function BookCastWorkspace({
             </div>
             <ChapterRangeSlider total={total} range={range} cachedRanges={cachedRanges} onChange={setRange} />
           </section>
+        )}
+
+        {onConfigureAI && (
+          <button type="button" className="btn-well lg-well btn-full" onClick={onConfigureAI}>
+            添加 OpenRouter API 密钥 <ChevronRightIcon size={13} />
+          </button>
         )}
 
         <section ref={voicesRef} className="cast-section agent-glass lg-plaque" aria-labelledby="cast-roles-title">

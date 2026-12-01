@@ -59,3 +59,28 @@ export async function searchCatalog(query: string, signal?: AbortSignal): Promis
 export async function downloadCatalogBook(id: string): Promise<string> {
   return (await (await request('book?id=' + encodeURIComponent(id))).json()).text;
 }
+
+export interface AISettings {
+  source: 'saved' | 'environment' | 'none';
+}
+
+export async function getAISettings(signal?: AbortSignal): Promise<AISettings> {
+  return (await request('settings', { signal })).json();
+}
+
+export async function saveAIKey(key: string): Promise<AISettings> {
+  return (await request('settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+  })).json();
+}
+
+export async function removeAIKey(): Promise<AISettings> {
+  return (await request('settings', { method: 'DELETE' })).json();
+}
+
+export async function testAIService(service: 'chat' | 'speech', key: string, signal?: AbortSignal) {
+  const response = await post('settings/test', { service, key: key.trim() || undefined }, signal);
+  return service === 'speech' ? pcmToWave([await response.arrayBuffer()]) : null;
+}

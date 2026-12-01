@@ -71,6 +71,7 @@ export interface BookItem {
   title: string;
   author: string;
   sourceLabel: string;
+  sourceUrl?: string;
   sourceType: 'source' | 'local-epub' | 'local-txt';
   coverTheme: {
     bgFrom: string;
@@ -90,6 +91,7 @@ export interface BookItem {
   chapters: ChapterItem[];
   cast: CastCharacter[];
   lastCastRange?: ChapterRange;
+  generationPaused?: boolean;
   listeningChapterIndex?: number;
 }
 

@@ -1,3 +1,5 @@
+import { createCredentialStore, isOpenRouterKey } from './credentials.mjs';
+
 const openRouter = 'https://openrouter.ai/api/v1';
 
 class ServiceError extends Error {
@@ -26,7 +28,7 @@ async function readBody(request) {
 }
 
 async function routerRequest(key, path, body, signal) {
-  if (!key) throw new ServiceError(503, '请在本地服务配置 OPENROUTER_API_KEY');
+  if (!key) throw new ServiceError(503, '请先在 AI 设置中添加 OpenRouter API 密钥');
   let response;
   try {
     response = await fetch(openRouter + path, {
@@ -127,7 +129,11 @@ async function fetchBook(id, signal) {
   throw new ServiceError(502, '古腾堡计划暂时无法提供这本书的 TXT 正文');
 }
 
-export function readerServices(key) {
+export function readerServices(environmentKey) {
+  const credentials = createCredentialStore(environmentKey);
+  const sendSpeech = (response, pcm) => {
+    response.writeHead(200, { 'Content-Type': 'audio/pcm' }).end(pcm);
+  };
   const middleware = async (request, response, next) => {
     const url = new URL(request.url, 'http://localhost');
     if (!url.pathname.startsWith('/api/reader/')) return next();
@@ -145,13 +151,36 @@ export function readerServices(key) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
     try {
       const route = url.pathname.slice('/api/reader/'.length);
-      if (request.method === 'POST' && route === 'speech') {
-        const pcm = await generateSpeech(key, await readBody(request), signal);
-        response.writeHead(200, { 'Content-Type': 'audio/pcm' }).end(pcm);
-        return;
-      }
       let data;
-      if (request.method === 'POST' && route === 'chat') {
+      if (route === 'settings' && ['GET', 'PUT', 'DELETE'].includes(request.method)) {
+        if (request.method === 'PUT') {
+          const body = await readBody(request);
+          const key = typeof body?.key === 'string' ? body.key.trim() : '';
+          if (!isOpenRouterKey(key)) throw new ServiceError(400, '请输入以 sk-or-v1- 开头的 OpenRouter API 密钥');
+          await credentials.update(key);
+        } else if (request.method === 'DELETE') {
+          await credentials.update();
+        }
+        const { source } = await credentials.read();
+        data = { source };
+      } else if (request.method === 'POST' && route === 'settings/test') {
+        const body = await readBody(request);
+        const candidate = typeof body?.key === 'string' ? body.key.trim() : '';
+        if (candidate && !isOpenRouterKey(candidate)) throw new ServiceError(400, '请输入有效的 OpenRouter API 密钥');
+        const key = candidate || (await credentials.read()).key;
+        if (body?.service === 'speech') {
+          sendSpeech(response, await generateSpeech(key, { input: '你好，Gemini 语音连接成功。', voice: 'Kore' }, signal));
+          return;
+        }
+        if (body?.service !== 'chat') throw new ServiceError(400, '请选择测试项目');
+        await generateChat(key, { system: 'Reply with OK.', input: 'Connection test.' }, signal);
+        data = { ok: true };
+      } else if (request.method === 'POST' && route === 'speech') {
+        const { key } = await credentials.read();
+        sendSpeech(response, await generateSpeech(key, await readBody(request), signal));
+        return;
+      } else if (request.method === 'POST' && route === 'chat') {
+        const { key } = await credentials.read();
         data = await generateChat(key, await readBody(request), signal);
       } else if (request.method === 'GET' && route === 'search') {
         const query = url.searchParams.get('q')?.trim();

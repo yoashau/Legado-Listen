@@ -9,6 +9,8 @@ import {
 } from './data/mockData';
 import { BookshelfScreen } from './components/BookshelfScreen';
 import { BottomNavigation } from './components/BottomNavigation';
+import { BookSourcesPanel } from './components/BookSourcesPanel';
+import { AudiobookTasksPanel, BookDetailsPanel, LibraryDataPanel } from './components/LibraryManagement';
 import { AgentSheet, type AgentSheetMode } from './components/AgentSheet';
 import { PlayerScreen, type PlayerDrawer } from './components/PlayerScreen';
 import { LiquidGlassDefs } from './components/LiquidGlassDefs';
@@ -16,11 +18,22 @@ import { ReaderScreen } from './components/ReaderScreen';
 import type { ReaderDrawer } from './components/ReaderSubSheets';
 import { WorkbenchPanel } from './components/WorkbenchPanel';
 import { useAudiobookState } from './components/useAudiobookState';
+import { makeBackup, mergeUnique, readLibraryBackup } from './data/libraryBackup';
+import type { BookSource } from './data/bookSources';
+import type { AgentOperation, AgentSession } from './data/agentOperations';
+import {
+  applyPreferenceOperation, DEFAULT_AGENT_PREFERENCES, describePreferenceChanges, restoreAgentPreferences,
+  type AgentPreferences, type AgentUndo, type VoiceChange,
+} from './data/agentPreference';
+import { getBookSynthesisSummary } from './data/chapterQueue';
+import type { AgentTool } from './data/agentIntent';
+import { getAISettings, type AISettings } from './data/services';
 import { useToast } from './components/useToast';
-import { readPreference, usePreference } from './data/storage';
+import { readPreference, saveDownload, usePreference, writePreference } from './data/storage';
 import {
   DEFAULT_READER_SETTINGS,
   PAPER_THEMES,
+  getChapterParagraphs,
   getInitialReaderBookmarks,
   getInitialReaderHighlights,
   type PaperThemeId,
@@ -49,6 +62,8 @@ export default function App() {
   const [colorMode, setColorMode] = usePreference<ColorMode>('color-mode', () =>
     getInitialParam('mode', ['light', 'dark'] as const, readPreference('color-mode', 'light'))
   );
+  const [bookSources, setBookSources] = usePreference<BookSource[]>('book-sources', () => readPreference('book-sources', []));
+  const [gutenberg, setGutenberg] = usePreference('gutenberg-source', () => readPreference('gutenberg-source', true));
   const [activeTab, setActiveTab] = useState<PrimaryTab>(() =>
     getInitialParam('tab', ['bookshelf', 'discover', 'listen'] as const, 'bookshelf')
   );
@@ -90,6 +105,21 @@ export default function App() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  const [aiSettings, setAISettings] = useState<AISettings | null>(null);
+  const [pendingTool, setPendingTool] = useState<AgentTool | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getAISettings(controller.signal).then(setAISettings).catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  const handleOpenTool = useCallback((tool: AgentTool) => {
+    setOrbMenuOpen(false);
+    setPendingTool(tool);
+    setAgentMode((current) => current === 'closed' ? 'half' : current);
+  }, []);
+  const handleClearPendingTool = useCallback(() => setPendingTool(null), []);
 
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [pendingInputPrefill, setPendingInputPrefill] = useState<string | null>(null);
@@ -152,13 +182,6 @@ export default function App() {
     }));
     showToast('已恢复默认阅读排版');
   }, [showToast]);
-
-  const handleAdjustReaderFontSize = useCallback((delta: number) => {
-    setReaderSettings((prev) => ({
-      ...prev,
-      fontSize: Math.max(14, Math.min(26, prev.fontSize + delta)),
-    }));
-  }, []);
 
   const handleToggleReaderBookmark = useCallback(
     (entry: Omit<ReaderBookmark, 'id' | 'createdAt'>) => {
@@ -342,7 +365,7 @@ export default function App() {
   }, [activeBookId, booksRef, setActiveBookId, handleJumpToPlayer]);
 
   const handleContinueReading = useCallback(
-    (id: string) => {
+    (id: string, chapterIndex?: number) => {
       const list = booksRef.current;
       const b = list.find((x) => x.id === id) ?? list.find((x) => x.id === activeBookId) ?? list[0];
       if (!b) return;
@@ -352,9 +375,13 @@ export default function App() {
       setPlayerReturnBookId(null);
       setAgentMode('closed');
       setActiveBookId(b.id);
+      if (chapterIndex !== undefined) {
+        const chapter = b.chapters.find((entry) => entry.index === chapterIndex);
+        if (chapter) updateReadingProgress(b.id, chapter.index, chapter.title, Math.floor((chapter.index - 1) / b.totalChapters * 100));
+      }
       setReaderBookId(b.id);
     },
-    [activeBookId, booksRef, setActiveBookId]
+    [activeBookId, booksRef, setActiveBookId, updateReadingProgress]
   );
 
   const handleOpenBookProgress = useCallback(
@@ -384,9 +411,10 @@ export default function App() {
   }, []);
 
   const handleExitEmptyMode = useCallback(() => {
+    audio.loadExamples();
     setEmptyMode(false);
     showToast('已载入示例藏书');
-  }, [showToast]);
+  }, [audio.loadExamples, showToast]);
 
   const handleImportLocalBook = useCallback(
     async (file: File) => {
@@ -405,6 +433,209 @@ export default function App() {
     },
     [startCastJob, handleJumpToPlayer]
   );
+
+  const [agentUndo, setAgentUndo] = usePreference<AgentUndo | null>('agent-undo', () => readPreference('agent-undo', null));
+  const session: AgentSession = {
+    mode: colorMode,
+    reader: readerSettings,
+    speed: audio.speed,
+    timer: audio.sleepTimer,
+    playing: audio.isPlaying,
+    playingBookId: audio.playingBook.id,
+  };
+
+  const setPreferences = (before: AgentPreferences, after: AgentPreferences) => {
+    if (before.mode !== after.mode) setColorMode(after.mode);
+    if (before.reader !== after.reader) setReaderSettings(after.reader);
+    if (before.speed !== after.speed) audio.setSpeed(after.speed);
+    if (before.timer !== after.timer) audio.setSleepTimer(after.timer);
+  };
+
+  const restoreLastAgentChange = (current: AgentPreferences) => {
+    if (!agentUndo) return { preferences: current, text: '还没有可以撤销的 AI 设置' };
+    const restored = restoreAgentPreferences(current, agentUndo);
+    const changed = describePreferenceChanges(current, restored).length > 0;
+    let restoredVoices = false;
+    for (const change of agentUndo.voices) {
+      const role = booksRef.current.find((book) => book.id === change.bookId)?.cast.find((entry) => entry.id === change.roleId);
+      if (!role) continue;
+      const voiceId = role.voiceId === change.after.voiceId ? change.before.voiceId : undefined;
+      const locked = role.locked === change.after.locked ? change.before.locked : undefined;
+      if ((voiceId && voiceId !== role.voiceId) || (locked !== undefined && locked !== role.locked)) {
+        audio.updateVoice(change.bookId, change.roleId, voiceId, locked);
+        restoredVoices = true;
+      }
+    }
+    setAgentUndo(null);
+    return { preferences: restored, text: changed || restoredVoices ? '已撤销上一次 AI 设置' : '相关设置已由你另外调整' };
+  };
+
+  const executeAgentOperations = (operations: AgentOperation[]) => {
+    const original = { mode: session.mode, reader: session.reader, speed: session.speed, timer: session.timer };
+    const undone = operations.some((operation) => operation.type === 'undo') ? restoreLastAgentChange(original) : undefined;
+    const before = undone?.preferences ?? original;
+    let next = before;
+    const voiceChanges = new Map<string, VoiceChange>();
+    const receipts = undone ? [undone.text] : [];
+    let entry: Extract<AgentOperation, { type: 'open' }> | undefined;
+    let reset = false;
+    for (const operation of operations) {
+      switch (operation.type) {
+        case 'theme':
+        case 'reader':
+        case 'speed':
+        case 'timer':
+          next = applyPreferenceOperation(next, operation);
+          break;
+        case 'reset':
+          next = DEFAULT_AGENT_PREFERENCES;
+          reset = true;
+          break;
+        case 'undo':
+          break;
+        case 'playback':
+          receipts.push(audio.controlPlayback(operation.action, operation.seconds));
+          break;
+        case 'open':
+          entry ??= operation;
+          break;
+        default: {
+          const book = booksRef.current.find((item) => item.id === operation.bookId);
+          if (!book) {
+            receipts.push('这本书已不在书架中');
+            break;
+          }
+          if (operation.type === 'task') {
+            const summary = getBookSynthesisSummary(book);
+            if (operation.action === 'pause' && summary?.running) {
+              audio.pauseBookJob(book.id);
+              receipts.push(`已暂停《${book.title}》的配音`);
+            } else if (operation.action === 'resume' && summary && !summary.running && summary.remaining) {
+              audio.resumeBookJob(book.id);
+              receipts.push(`已继续《${book.title}》的配音`);
+            } else receipts.push('这本书当前没有可切换状态的配音任务');
+          } else if (operation.type === 'bookmark') {
+            const target = book.chapters.find((chapter) => chapter.index === (operation.chapter ?? book.currentChapterIndex));
+            if (!target) {
+              receipts.push('找不到需要标记的章节');
+              break;
+            }
+            const existing = readerBookmarks.find((bookmark) => bookmark.bookId === book.id && bookmark.chapterIndex === target.index);
+            if (operation.add && !existing) {
+              const excerpt = getChapterParagraphs(book, target)[0]?.slice(0, 100) || target.title;
+              handleToggleReaderBookmark({
+                bookId: book.id, chapterIndex: target.index, chapterTitle: target.title, paragraphIndex: 0,
+                excerpt, scrollRatio: readerScrollPositionsRef.current[`${book.id}:${target.index}`] ?? 0,
+              });
+              receipts.push(`已为「${target.title}」添加书签`);
+            } else if (!operation.add && existing) {
+              handleRemoveReaderBookmark(existing.id);
+              receipts.push(`已取消「${target.title}」的书签`);
+            } else receipts.push(operation.add ? '这一章已有书签' : '这一章没有书签');
+          } else if (operation.type === 'read') {
+            if (operation.chapter && !book.chapters.some((chapter) => chapter.index === operation.chapter && getChapterParagraphs(book, chapter).length)) {
+              receipts.push(`第 ${operation.chapter} 章暂无可读正文`);
+              break;
+            }
+            handleContinueReading(book.id, operation.chapter);
+          } else if (operation.type === 'listen') {
+            const chapter = book.chapters.find((item) => item.index === (operation.chapter ?? book.listeningChapterIndex))
+              ?? (operation.chapter === undefined ? book.chapters.find((item) => item.audioKey) : undefined);
+            if (chapter?.audioKey) handleJumpToPlayer(book.id, chapter.index);
+            else entry ??= { type: 'open', label: '查看配音方案', tool: { view: 'cast', bookId: book.id, chapterIndex: operation.chapter } };
+          } else if (operation.type === 'voice') {
+            const role = book.cast.find((item) => item.id === operation.roleId);
+            if (!role) {
+              receipts.push('这本书没有对应的角色');
+              break;
+            }
+            const voice = role.alternatives.find((option) => option.id === operation.voiceId);
+            const key = book.id + ':' + role.id;
+            const prior = voiceChanges.get(key);
+            const originalVoice = prior?.before ?? { voiceId: role.voiceId, locked: role.locked };
+            const current = prior?.after ?? originalVoice;
+            const updated = { voiceId: voice?.id ?? current.voiceId, locked: operation.locked ?? current.locked };
+            if (current.voiceId === updated.voiceId && current.locked === updated.locked) {
+              receipts.push(`「${role.name}」已经使用这项设置`);
+              break;
+            }
+            audio.updateVoice(book.id, role.id, voice?.id, operation.locked);
+            voiceChanges.set(key, { bookId: book.id, roleId: role.id, before: originalVoice, after: updated });
+            if (voice) receipts.push(`「${role.name}」已选用${voice.name}，用于后续合成`);
+            if (operation.locked !== undefined) receipts.push(`已${operation.locked ? '锁定' : '解锁'}「${role.name}」的声线`);
+          }
+        }
+      }
+    }
+    const changes = describePreferenceChanges(before, next);
+    setPreferences(original, next);
+    if (changes.length || voiceChanges.size) {
+      setAgentUndo({ before, after: next, voices: [...voiceChanges.values()] });
+    }
+    if (reset) receipts.push('已恢复默认外观、阅读排版、播放语速和定时设置');
+    else if (changes.length) receipts.push('已应用 ' + changes.join('、'));
+    if (entry) receipts.push(entry.label === '查看配音方案' ? '已打开配音方案，确认后开始生成' : '已' + entry.label);
+    if (!receipts.length && next !== before) receipts.push('当前已使用这些设置');
+    return { text: receipts.join('。'), action: entry ? { label: entry.label, tool: entry.tool } : undefined };
+  };
+
+  const exportLibrary = () => {
+    const backup = makeBackup({
+      books: audio.books, sources: bookSources, gutenberg, bookmarks: readerBookmarks, highlights: readerHighlights,
+      settings: readerSettings, mode: colorMode, readingPositions: readerScrollPositionsRef.current, speed: audio.speed,
+    });
+    saveDownload(new Blob([JSON.stringify(backup)], { type: 'application/json' }), 'Legado-书架备份.json');
+  };
+
+  const restoreLibrary = async (file: File) => {
+    const backup = await readLibraryBackup(file);
+    audio.mergeBooks(backup.books);
+    setBookSources((current) => mergeUnique(current, backup.sources));
+    setGutenberg(backup.gutenberg);
+    setReaderBookmarks((current) => mergeUnique(current, backup.bookmarks));
+    setReaderHighlights((current) => mergeUnique(current, backup.highlights));
+    readerScrollPositionsRef.current = { ...backup.readingPositions, ...readerScrollPositionsRef.current };
+    writePreference('reader-scroll', readerScrollPositionsRef.current);
+    setReaderSettings(backup.settings);
+    setColorMode(backup.mode);
+    audio.setSpeed(backup.speed);
+    setEmptyMode(false);
+  };
+
+  const removeLibraryBook = (id: string) => {
+    audio.removeBook(id);
+    setReaderBookmarks((current) => current.filter((item) => item.bookId !== id));
+    setReaderHighlights((current) => current.filter((item) => item.bookId !== id));
+    for (const key of Object.keys(readerScrollPositionsRef.current)) {
+      if (key.startsWith(id + ':')) delete readerScrollPositionsRef.current[key];
+    }
+    writePreference('reader-scroll', readerScrollPositionsRef.current);
+    if (readerBookId === id) setReaderBookId(null);
+    if (playerOpen && audio.playingBook.id === id) handleClosePlayer();
+    setAgentMode('closed');
+    showToast('已从书架移除');
+  };
+
+  const renderManagement = (tool: AgentTool, openTool: (next: AgentTool) => void) => {
+    switch (tool.view) {
+      case 'settings':
+        return <LibraryDataPanel onExport={exportLibrary} onRestore={restoreLibrary} onClearAudio={audio.clearAudioCache}
+          onOpenTool={openTool} onReset={() => showToast(executeAgentOperations([{ type: 'reset' }]).text)}
+          canUndo={Boolean(agentUndo)} onUndo={() => showToast(executeAgentOperations([{ type: 'undo' }]).text)} />;
+      case 'sources':
+        return <BookSourcesPanel items={bookSources} gutenberg={gutenberg} onChangeGutenberg={setGutenberg} onChange={setBookSources} />;
+      case 'tasks':
+        return <AudiobookTasksPanel books={audio.books} progress={audio.jobProgress} onOpenTool={openTool} onPause={audio.pauseBookJob}
+          onResume={audio.resumeBookJob} onCancel={audio.cancelBookJob} />;
+      case 'book-details': {
+        const book = audio.books.find((entry) => entry.id === tool.bookId);
+        return book && <BookDetailsPanel key={book.id} book={book} onRead={handleContinueReading} onOpenTool={openTool}
+          onRemove={removeLibraryBook} onError={showToast} />;
+      }
+      default:
+        return null;
+    }
+  };
 
   const handleClearPendingPrompt = useCallback(() => setPendingPrompt(null), []);
   const handleClearPendingInputPrefill = useCallback(() => setPendingInputPrefill(null), []);
@@ -518,6 +749,10 @@ export default function App() {
                       playingBookId={audio.playingBook.id}
                       isPlaying={audio.isPlaying}
                       emptyMode={emptyMode}
+                      needsAISetup={aiSettings?.source !== 'saved' && aiSettings?.source !== 'environment'}
+                      onOpenTool={handleOpenTool}
+                      gutenberg={gutenberg}
+                      bookSources={bookSources}
                       dismissedRecoveryIds={audio.dismissedRecoveryIds}
                       onSelectBook={audio.selectBook}
                       onContinueListening={handleContinueListening}
@@ -647,13 +882,26 @@ export default function App() {
                 activeSpeakerId={audio.currentSpeaker?.id}
                 colorMode={colorMode}
                 pendingPrompt={pendingPrompt}
+                pendingTool={pendingTool}
+                onClearPendingTool={handleClearPendingTool}
+                aiSettings={aiSettings}
+                session={session}
+                onExecuteOperations={executeAgentOperations}
+                onAISettings={setAISettings}
+                renderManagement={renderManagement}
+                gutenberg={gutenberg}
+                bookSources={bookSources}
+                onImportSource={async (entry, name) => {
+                  const id = await audio.importSource(entry, name);
+                  setEmptyMode(false);
+                  return id;
+                }}
                 pendingInputPrefill={pendingInputPrefill}
                 onClearPendingPrompt={handleClearPendingPrompt}
                 onClearPendingInputPrefill={handleClearPendingInputPrefill}
                 onResumeBookJob={audio.resumeBookJob}
                 onStartCastJob={handleStartCastJob}
                 onApplyPreference={setColorMode}
-                onAdjustReaderFontSize={handleAdjustReaderFontSize}
                 onToggleLockCast={audio.toggleLockCast}
                 onSwapCharacterVoice={audio.swapCharacterVoice}
                 onJumpToPlayer={handleJumpToPlayer}

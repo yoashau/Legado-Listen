@@ -1,9 +1,12 @@
+import { planAgentOperations, type AgentOperation, type AgentSession } from '../data/agentOperations';
+import type { BookSource, SourceBook } from '../data/bookSources';
 import { answerReadingQuestion } from '../data/agentModel';
-import { searchCatalog, type CatalogBook } from '../data/services';
+import { searchCatalog, type AISettings, type CatalogBook } from '../data/services';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BookItem, ChapterRange, ColorMode } from '../data/mockData';
 import { findActiveSynthesisBook } from '../data/chapterQueue';
 import { AGENT_COMMANDS, getCastShortcut, getCommandTool, resolveAgentIntent, type AgentTool, type CommandView, type SearchMode } from '../data/agentIntent';
+import { AISettingsPanel } from './AISettingsPanel';
 import { AgentConversation, type AgentTurn } from './AgentConversation';
 import { BookCastWorkspace, type CastDraft } from './BookCastWorkspace';
 import { useAgentMotion } from './useAgentMotion';
@@ -33,7 +36,10 @@ const toolTitles: Record<AgentTool['view'], string> = {
   cast: '配音',
   'cast-picker': '配音',
   'book-search': '找书',
-  appearance: '外观',
+  settings: '设置',
+  sources: '书源',
+  tasks: '配音任务',
+  'book-details': '书籍详情',
 };
 
 const SEARCH_CMD_MATCH_RE = /^\s*\/search(?=\s|$)/i;
@@ -50,17 +56,26 @@ interface AgentSheetProps {
   activeSpeakerId?: string;
   colorMode: ColorMode;
   pendingPrompt: string | null;
+  pendingTool: AgentTool | null;
+  onClearPendingTool: () => void;
+  aiSettings: AISettings | null;
+  session: AgentSession;
+  onExecuteOperations: (operations: AgentOperation[]) => { text: string; action?: AgentTurn['action'] };
+  onAISettings: (settings: AISettings) => void;
+  renderManagement: (tool: AgentTool, openTool: (tool: AgentTool) => void) => React.ReactNode;
   pendingInputPrefill: string | null;
   onClearPendingPrompt: () => void;
   onClearPendingInputPrefill: () => void;
   onResumeBookJob: (bookId: string) => void;
   onStartCastJob: (bookId: string, range: ChapterRange, cast: BookItem['cast']) => void;
   onApplyPreference: (mode: ColorMode) => void;
-  onAdjustReaderFontSize?: (delta: number) => void;
   onToggleLockCast: (bookId: string, charId: string) => void;
   onSwapCharacterVoice: (bookId: string, charId: string, voiceId: string) => void;
   onJumpToPlayer: (bookId: string) => void;
   onReadBook: (bookId: string) => void;
+  gutenberg: boolean;
+  bookSources: BookSource[];
+  onImportSource: (book: SourceBook, sourceName: string) => Promise<string>;
   onImportCatalog: (book: CatalogBook) => Promise<string>;
   onSaveBookCast: (bookId: string, cast: BookItem['cast']) => void;
   onShowToast: (message: string) => void;
@@ -81,17 +96,26 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   activeSpeakerId,
   colorMode,
   pendingPrompt,
+  pendingTool,
+  onClearPendingTool,
+  aiSettings,
+  session,
+  onExecuteOperations,
+  onAISettings,
+  renderManagement,
   pendingInputPrefill,
   onClearPendingPrompt,
   onClearPendingInputPrefill,
   onResumeBookJob,
   onStartCastJob,
   onApplyPreference,
-  onAdjustReaderFontSize,
   onToggleLockCast,
   onSwapCharacterVoice,
   onJumpToPlayer,
   onReadBook,
+  gutenberg,
+  bookSources,
+  onImportSource,
   onImportCatalog,
   onSaveBookCast,
   onShowToast,
@@ -104,12 +128,15 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const [turns, setTurns] = useState<AgentTurn[]>([]);
   const turnId = useRef(0);
   const answered = useRef<{ bookId?: string; prompt: string; reply: string }[]>([]);
-  const pendingAnswers = useRef(new Set<AbortController>());
+  const pendingAnswers = useRef(new Map<AbortController, number>());
+  const executeRef = useRef(onExecuteOperations);
+  executeRef.current = onExecuteOperations;
+  const [working, setWorking] = useState(false);
   const [addedCatalogId, setAddedCatalogId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<{ query: string; items: CatalogBook[]; error?: string }>({ query: '', items: [] });
 
   useEffect(() => () => {
-    for (const controller of pendingAnswers.current) controller.abort();
+    for (const controller of pendingAnswers.current.keys()) controller.abort();
   }, []);
   const [draft, setDraft] = useState('');
   const [commandMenuPinned, setCommandMenuPinned] = useState(false);
@@ -117,6 +144,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const [selectedCommand, setSelectedCommand] = useState<number | null>(null);
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [searchMode, setSearchMode] = useState<SearchMode>('direct');
+  const [settingsTab, setSettingsTab] = useState<'ai' | 'preferences'>('ai');
   const [searchInput, setSearchInput] = useState('');
   const { auditioningId, triggerAudition, stopAudition } = useVoiceAudition(onShowToast);
 
@@ -153,7 +181,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const isDirectSearch = searchMode === 'direct';
   const inDirectSearch = activeFocalView === 'book-search' && isDirectSearch;
   const liveSearchTrimmed = (isDirectSearch ? searchInput.replace(SEARCH_CMD_STRIP_RE, '') : searchKeyword).trim();
-  const catalogQuery = activeFocalView === 'book-search' && mode !== 'closed' ? liveSearchTrimmed : '';
+  const catalogQuery = gutenberg && activeFocalView === 'book-search' && mode !== 'closed' ? liveSearchTrimmed : '';
 
   useEffect(() => {
     if (!catalogQuery) return;
@@ -177,6 +205,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const menuCommands = AGENT_COMMANDS.filter(({ view, label, alias }) =>
     commandPrefix === undefined || label.startsWith(commandPrefix) || alias.startsWith(commandPrefix)
     || (view === 'cast' && castShortcut !== undefined)
+    || (view === 'settings' && ['外观', 'appearance'].some((term) => term.startsWith(commandPrefix)))
   );
   const commandMenuOpen = inConversation && (commandMenuPinned || (commandPrefix !== undefined && !commandMenuDismissed));
   const focusedCommand = selectedCommand === null ? undefined : menuCommands[selectedCommand];
@@ -189,6 +218,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   }, []);
 
   const configureTool = useCallback((tool: AgentTool) => {
+    if (tool.view === 'settings') setSettingsTab(tool.section ?? 'ai');
     if (tool.view === 'book-search') {
       setSearchKeyword(tool.mode === 'ai' ? tool.query : '');
       setSearchMode(tool.mode);
@@ -209,8 +239,9 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
         if (tool.view === 'cast' && active.tool.view === 'cast-picker' && current.pages.at(-2)?.tool.view === 'cast') {
           return { ...current, pages: [...current.pages.slice(0, -2), { tool }] };
         }
-        const parent = active.tool.view === 'book-search' && active.tool.mode === 'direct'
-          ? { ...active.tool, query: searchInput } : active.tool;
+        let parent = active.tool;
+        if (parent.view === 'book-search' && parent.mode === 'direct') parent = { ...parent, query: searchInput };
+        if (parent.view === 'settings') parent = { ...parent, section: settingsTab };
         const scrollTop = bodyRef.current?.scrollTop ?? 0;
         return { ...current, pages: [...current.pages.slice(0, -1), { tool: parent, scrollTop }, { tool }] };
       });
@@ -219,7 +250,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
       cancelMotion();
       commit();
     } else move(1, commit);
-  }, [cancelMotion, configureTool, dismissCommandMenu, move, searchInput, stopAudition]);
+  }, [cancelMotion, configureTool, dismissCommandMenu, move, searchInput, settingsTab, stopAudition]);
 
   const dismissSheet = useCallback(() => {
     if (closingRef.current) return;
@@ -253,12 +284,16 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
     const target = hasBooks ? activeBook : undefined;
     const lastInterrupted = castShortcut === 'resume' && hasBooks ? findActiveSynthesisBook(books) : undefined;
     const speaker = castShortcut === 'voices' && contextSource === 'player' ? activeSpeakerId : undefined;
+    if (view === 'settings' && commandPrefix && ['外观', 'appearance'].some((term) => term.startsWith(commandPrefix))) {
+      openTool({ view: 'settings', section: 'preferences' });
+      return;
+    }
     openTool(getCommandTool(view, lastInterrupted ?? target, castShortcut, speaker));
   };
 
   const submitConversation = (rawText: string) => {
     const text = rawText.trim();
-    if (!text) return;
+    if (!text || pendingAnswers.current.size) return;
     if (SEARCH_CMD_MATCH_RE.test(text)) {
       setDraft('');
       openTool({ view: 'book-search', mode: 'direct', query: text.replace(SEARCH_CMD_STRIP_RE, '').trim() });
@@ -275,27 +310,69 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
     dismissCommandMenu();
     conversationScrollRef.current.follow = true;
 
-    if (!isReadingQuestion && (tool || response.preference || response.readerFontDelta)) {
-      if (tool && 'bookId' in tool) conversationContextRef.current = { activeBookId: activeBook.id, toolBookId: tool.bookId };
-      if (response.preference && response.preference !== colorMode) onApplyPreference(response.preference);
-      if (response.readerFontDelta) onAdjustReaderFontSize?.(response.readerFontDelta);
+    const update = (reply: string, action?: AgentTurn['action']) => setTurns((current) => current.map((turn) =>
+      turn.id === id ? { ...turn, reply, action } : turn));
+    const restore = /^(?:(?:请|帮我|请帮我)\s*)?(?:恢复默认(?:配置|偏好|设置)?|撤销(?:上次|上一次|刚才的)(?:\s*AI)?\s*(?:设置|更改|操作)?)[。！!]?$/i.test(text);
+    if (restore) {
+      const result = executeRef.current([{ type: text.includes('恢复默认') ? 'reset' : 'undo' }]);
+      setTurns((current) => [...current, { id, prompt: text, reply: result.text }]);
+      return;
+    }
+    if (!isReadingQuestion && tool?.view === 'settings' && /openrouter|api|密钥|模型设置/i.test(text)) {
       setTurns((current) => [...current, { ...response, id, prompt: text }]);
+      openTool(tool);
+      return;
+    }
+
+    if (aiSettings?.source === 'none') {
+      if (!isReadingQuestion && (tool || response.preference || response.readerFontDelta)) {
+        if (tool && 'bookId' in tool) conversationContextRef.current = { activeBookId: activeBook.id, toolBookId: tool.bookId };
+        const changes: AgentOperation[] = [];
+        if (response.preference) changes.push({ type: 'theme', mode: response.preference });
+        if (response.readerFontDelta) changes.push({ type: 'reader', settings: {}, fontDelta: response.readerFontDelta });
+        const result = changes.length ? executeRef.current(changes) : null;
+        setTurns((current) => [...current, { ...response, reply: result?.text || response.reply, id, prompt: text }]);
+        return;
+      }
+      setTurns((current) => [...current, {
+        id, prompt: text, reply: '先添加 OpenRouter API 密钥，就可以让 AI 回答阅读问题或代为操作。',
+        action: { label: '打开设置', tool: { view: 'settings' } },
+      }]);
       return;
     }
 
     const controller = new AbortController();
-    pendingAnswers.current.add(controller);
+    pendingAnswers.current.set(controller, id);
+    setWorking(true);
     const questionBook = contextSource === 'reader' && hasBooks ? activeBook : book;
     const recent = answered.current.filter((turn) => turn.bookId === questionBook?.id).slice(-3);
-    const update = (reply: string) => setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, reply } : turn));
-    setTurns((current) => [...current, { id, prompt: text, reply: '正在读取上下文…' }]);
-    void answerReadingQuestion(text, questionBook, recent, controller.signal).then(({ reply }) => {
+    setTurns((current) => [...current, { id, prompt: text, reply: isReadingQuestion ? '正在读取上下文…' : '正在理解你的请求…' }]);
+    const run = async () => {
+      if (isReadingQuestion) {
+        const { reply } = await answerReadingQuestion(text, questionBook, recent, controller.signal);
+        if (controller.signal.aborted) return;
+        answered.current = [...answered.current.slice(-19), { bookId: questionBook?.id, prompt: text, reply }];
+        update(reply);
+        return;
+      }
+      const plan = await planAgentOperations(text, hasBooks ? books : [], book, session, recent.at(-1)?.prompt ?? '', controller.signal);
       if (controller.signal.aborted) return;
+      const result = executeRef.current(plan.operations);
+      const reply = [result.text || plan.reply, plan.rejected ? '有部分操作无法匹配到现有设置。' : ''].filter(Boolean).join(' ');
       answered.current = [...answered.current.slice(-19), { bookId: questionBook?.id, prompt: text, reply }];
-      update(reply);
-    }).catch((error) => {
+      update(reply || '请告诉我你想调整什么。', result.action);
+      const next = result.action?.tool;
+      if (next) {
+        if ('bookId' in next) conversationContextRef.current = { activeBookId: activeBook.id, toolBookId: next.bookId };
+        openTool(next);
+      }
+    };
+    void run().catch((error) => {
       if (!controller.signal.aborted) update(error instanceof Error ? error.message : '助手暂时不可用，请重试');
-    }).finally(() => pendingAnswers.current.delete(controller));
+    }).finally(() => {
+      pendingAnswers.current.delete(controller);
+      setWorking(pendingAnswers.current.size > 0);
+    });
   };
 
   useLayoutEffect(() => {
@@ -324,6 +401,13 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
 
   useEffect(() => {
     if (mode !== 'closed') return;
+    if (pendingAnswers.current.size) {
+      const pending = new Set(pendingAnswers.current.values());
+      pendingAnswers.current.forEach((_id, controller) => controller.abort());
+      pendingAnswers.current.clear();
+      setWorking(false);
+      setTurns((current) => current.map((turn) => pending.has(turn.id) ? { ...turn, reply: '已停止本次请求' } : turn));
+    }
     closingRef.current?.cancel();
     closingRef.current = null;
     dismissCommandMenu();
@@ -346,7 +430,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
       }
       onClearPendingPrompt();
     }
-  }, [mode, pendingPrompt, books, hasBooks, activeBook, colorMode, onApplyPreference, onAdjustReaderFontSize, openTool, onClearPendingPrompt]);
+  }, [mode, pendingPrompt, books, hasBooks, activeBook, colorMode, onApplyPreference, openTool, onClearPendingPrompt]);
 
   useLayoutEffect(() => {
     if (mode !== 'closed') {
@@ -369,6 +453,13 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
       return () => window.cancelAnimationFrame(frame);
     }
   }, [mode]);
+
+  useLayoutEffect(() => {
+    if (mode !== 'closed' && pendingTool) {
+      openTool(pendingTool, 'app');
+      onClearPendingTool();
+    }
+  }, [mode, pendingTool, onClearPendingTool, openTool]);
 
   useLayoutEffect(() => {
     if (mode !== 'closed' && pendingInputPrefill !== null) {
@@ -413,14 +504,17 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
   const keyword = liveSearchTrimmed.toLowerCase();
   const localMatches = hasBooks ? books.filter((book) => !keyword || [book.title, book.author].some((value) => value.toLowerCase().includes(keyword))) : [];
   const localResults = keyword ? localMatches : localMatches.slice(0, 4);
+  const sourceResults = keyword ? [...new Map(bookSources.filter((source) => source.enabled).flatMap((source) => source.books
+    .filter((book) => [source.name, book.title, book.author].some((field) => field.toLowerCase().includes(keyword)))
+    .map((book) => [book.url, { book, sourceName: source.name }] as const))).values()].slice(0, 30) : [];
   const onlineResults = catalog.query === catalogQuery && catalogQuery ? catalog.items : [];
   const searching = Boolean(catalogQuery && catalog.query !== catalogQuery);
   const catalogError = catalogQuery && catalog.query === catalogQuery ? catalog.error : undefined;
 
-  const importSearchResult = async (book: CatalogBook) => {
-    setAddedCatalogId(book.id);
+  const importSearchResult = async (id: string, importBook: () => Promise<string>) => {
+    setAddedCatalogId(id);
     try {
-      await onImportCatalog(book);
+      await importBook();
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '书籍导入失败');
     } finally {
@@ -519,6 +613,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
               scrollTop={toolPage?.scrollTop}
               onScroll={syncScrollHint}
               onPickBook={() => openTool({ view: 'cast-picker' })}
+              onConfigureAI={aiSettings?.source === 'none' ? () => openTool({ view: 'settings' }) : undefined}
               auditioningId={auditioningId}
               onAudition={triggerAudition}
               onStopAudition={stopAudition}
@@ -543,6 +638,10 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                 syncScrollHint();
               }}
             >
+              {inConversation && aiSettings?.source === 'none' && (
+                <button type="button" className="btn-well lg-well btn-well--sm agent-ai-setup"
+                  onClick={() => openTool({ view: 'settings' })}>添加 OpenRouter API 密钥 <ChevronRightIcon size={13} /></button>
+              )}
               {inConversation && (
                 <AgentConversation
                   turns={turns}
@@ -555,7 +654,35 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                 />
               )}
 
-              {toolPage && (
+              {toolPage && ['settings', 'sources', 'tasks', 'book-details'].includes(activeFocalView) && (
+                <div className="manage-stack">
+                  {activeFocalView === 'settings' && (
+                    <div className="manage-tabs agent-glass lg-plaque" role="group" aria-label="设置分类">
+                      <button type="button" className={`btn-well lg-well btn-well--sm${settingsTab === 'ai' ? ' lg-state' : ''}`}
+                        aria-pressed={settingsTab === 'ai'} onClick={() => setSettingsTab('ai')}>模型与密钥</button>
+                      <button type="button" className={`btn-well lg-well btn-well--sm${settingsTab === 'preferences' ? ' lg-state' : ''}`}
+                        aria-pressed={settingsTab === 'preferences'} onClick={() => setSettingsTab('preferences')}>偏好与数据</button>
+                    </div>
+                  )}
+                  {activeFocalView === 'settings' && settingsTab === 'ai' && <AISettingsPanel onStatus={onAISettings} />}
+                  {activeFocalView === 'settings' && settingsTab === 'preferences' && (
+                      <section className="manage-card agent-glass lg-plaque">
+                        <h3>显示模式</h3>
+                        <div className="manage-actions">
+                          {(['light', 'dark'] as const).map((appearance) => (
+                            <button key={appearance} type="button" className={`btn-well lg-well${colorMode === appearance ? ' lg-state' : ''}`}
+                              aria-pressed={colorMode === appearance} onClick={() => onApplyPreference(appearance)}>
+                              <span className={`pref-chip__swatch is-${appearance}`} aria-hidden="true" />
+                              {getColorModeLabel(appearance)}
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                  )}
+                  {(activeFocalView !== 'settings' || settingsTab === 'preferences') && renderManagement(toolPage.tool, openTool)}
+                </div>
+              )}
+              {toolPage && (activeFocalView === 'cast-picker' || activeFocalView === 'book-search') && (
                 <div className="focal-plaque lg-plaque agent-glass">
                   {activeFocalView === 'cast-picker' && (
                     <>
@@ -584,37 +711,6 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                           从书源选书
                         </button>
                       )}
-                    </>
-                  )}
-
-                  {/* Appearance */}
-                  {activeFocalView === 'appearance' && (
-                    <>
-                      <div className="focal-card__head">
-                        <h3 className="focal-card__title">显示模式</h3>
-                      </div>
-                      <div className="hairline-list">
-                        {(['light', 'dark'] as const).map((appearance) => {
-                          const current = colorMode === appearance;
-                          return (
-                            <div className="hairline-row" key={appearance}>
-                              <span className={`pref-chip__swatch is-${appearance}`} aria-hidden="true" />
-                              <strong className="agent-tool-row__label">{getColorModeLabel(appearance)}</strong>
-                              <button
-                                type="button"
-                                className={`pill-select-btn lg-well ${current ? 'pref-chip is-current is-selected lg-state' : 'pref-chip'}`}
-                                aria-pressed={current}
-                                aria-label={getColorModeLabel(appearance)}
-                                onClick={() => {
-                                  if (!current) onApplyPreference(appearance);
-                                }}
-                              >
-                                {current ? '当前' : '选用'}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
                     </>
                   )}
 
@@ -652,6 +748,21 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                             <button type="button" className="pill-select-btn lg-well" onClick={() => onReadBook(book.id)}>阅读</button>
                           </div>
                         ))}
+                        {sourceResults.filter(({ book }) => !localResults.some((saved) => saved.sourceUrl === book.url)).map(({ book, sourceName }) => {
+                          const saved = books.find((entry) => entry.sourceUrl === book.url);
+                          return (
+                            <div key={book.url} className="hairline-row">
+                              <div className="hairline-row__main">
+                                <div className="hairline-row__title"><strong>{book.title}</strong><span className="search-item-author">{book.author}</span></div>
+                                <span className="hairline-row__desc">{sourceName}</span>
+                              </div>
+                              <button type="button" className="pill-select-btn lg-well" disabled={addedCatalogId !== null && !saved}
+                                onClick={() => saved ? onReadBook(saved.id) : void importSearchResult(book.url, () => onImportSource(book, sourceName))}>
+                                {saved ? '阅读' : addedCatalogId === book.url ? '导入中…' : '加入书架'}
+                              </button>
+                            </div>
+                          );
+                        })}
                         {onlineResults.filter((item) => !localResults.some((book) => book.id === 'gutenberg-' + item.id)).map((item) => {
                           const saved = books.find((book) => book.id === 'gutenberg-' + item.id);
                           return (
@@ -665,14 +776,14 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                               </div>
                               <button type="button" className="pill-select-btn lg-well"
                                 disabled={addedCatalogId !== null && !saved}
-                                onClick={() => saved ? onReadBook(saved.id) : void importSearchResult(item)}>
+                                onClick={() => saved ? onReadBook(saved.id) : void importSearchResult(item.id, () => onImportCatalog(item))}>
                                 {saved ? '阅读' : addedCatalogId === item.id ? '导入中…' : '加入书架'}
                               </button>
                             </div>
                           );
                         })}
                       </div>
-                      {(searching || catalogError || (!localResults.length && !onlineResults.length)) && (
+                      {(searching || catalogError || (!localResults.length && !onlineResults.length && !sourceResults.length)) && (
                         <p className="search-empty-state__title" role="status">
                           {searching ? '正在搜索古腾堡书目…' : catalogError ?? (keyword ? `没找到「${liveSearchTrimmed}」` : '输入书名或作者')}
                         </p>
@@ -762,7 +873,7 @@ export const AgentSheet = React.memo<AgentSheetProps>(({
                 <button
                   type="submit"
                   className="composer-send-btn lg-action"
-                  disabled={commandMenuOpen ? !commandToSubmit : !draft.trim()}
+                  disabled={commandMenuOpen ? !commandToSubmit : working || !draft.trim()}
                   aria-label="发送"
                 >
                   <SendIcon size={16} />
