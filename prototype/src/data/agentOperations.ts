@@ -28,11 +28,15 @@ function oneOf<T>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.find((item) => item === value);
 }
 
+function inputRequested(value: unknown) { return value !== undefined && value !== null; }
+
 function numberIn(value: unknown, min: number, max: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : undefined;
 }
 
-function decodeReader(input: Record<string, unknown>): AgentOperation | undefined {
+const readerFields = ['fontSize', 'fontDelta', 'lineHeight', 'brightness', 'autoScrollSpeed', 'fontFamily', 'margin', 'lightPaper', 'darkPaper', 'indent'] as const;
+
+function decodeReader(input: Record<string, unknown>): Extract<AgentOperation, { type: 'reader' }> | undefined {
   const settings: Partial<ReaderSettings> = {};
   const delta = numberIn(input.fontDelta, -8, 8);
   const fontSize = numberIn(input.fontSize, 14, 26);
@@ -57,8 +61,10 @@ function decodeReader(input: Record<string, unknown>): AgentOperation | undefine
 
 export function decodeAgentPlan(raw: unknown, books: BookItem[]) {
   const plan = object(raw);
+  if (!Array.isArray(plan.operations)) throw new Error('助手返回的操作格式无效，请重试');
   const operations: AgentOperation[] = [];
-  const requested = Array.isArray(plan.operations) ? plan.operations.slice(0, 8) : [];
+  const requested = plan.operations.slice(0, 8);
+  let partiallyRejected = false;
   for (const value of requested) {
     const item = object(value);
     const book = books.find((entry) => entry.id === item.bookId);
@@ -72,7 +78,11 @@ export function decodeAgentPlan(raw: unknown, books: BookItem[]) {
       }
       case 'reader': {
         const change = decodeReader(item);
-        if (change) operations.push(change);
+        if (change) {
+          operations.push(change);
+          partiallyRejected ||= readerFields.some((key) => inputRequested(item[key]) &&
+            (key === 'fontDelta' ? change.fontDelta === undefined : change.settings[key] === undefined));
+        }
         break;
       }
       case 'speed': {
@@ -93,10 +103,10 @@ export function decodeAgentPlan(raw: unknown, books: BookItem[]) {
       }
       case 'read':
       case 'listen':
-        if (book && (item.chapter === undefined || chapterIndex !== undefined)) operations.push({ type: item.type, bookId: book.id, chapter: chapterIndex });
+        if (book && (!inputRequested(item.chapter) || chapterIndex !== undefined)) operations.push({ type: item.type, bookId: book.id, chapter: chapterIndex });
         break;
       case 'bookmark':
-        if (book && typeof item.add === 'boolean' && (item.chapter === undefined || chapterIndex !== undefined)) {
+        if (book && typeof item.add === 'boolean' && (!inputRequested(item.chapter) || chapterIndex !== undefined)) {
           operations.push({ type: 'bookmark', bookId: book.id, chapter: chapterIndex, add: item.add });
         }
         break;
@@ -135,7 +145,7 @@ export function decodeAgentPlan(raw: unknown, books: BookItem[]) {
   return {
     reply: typeof plan.reply === 'string' ? plan.reply.trim().slice(0, 1500) : '',
     operations,
-    rejected: requested.length - operations.length,
+    rejected: partiallyRejected || plan.operations.length > operations.length,
   };
 }
 
@@ -154,8 +164,8 @@ const operatorInstructions = [
   '返回 JSON {"reply":"简短可选说明","operations":[...]}。提到本书、本章或当前章节时用 activeBookId 对应的书，用户没有指定章号时省略 chapter。只用以下对象格式：',
   '{"type":"theme","mode":"light|dark"}',
   '{"type":"reader","fontSize":14到26,"fontDelta":相对变化,"lineHeight":1.55或1.82或2.12或2.4,"brightness":35到100,"autoScrollSpeed":0.4到3,"fontFamily":"serif|sans|kai","margin":"narrow|standard|wide","indent":布尔值,"lightPaper":"ivory|snow|sage|parchment","darkPaper":"ink|oled"}。仅传用户点名的字段。纸张对应宣纸、素雪、竹韵、羊皮、深墨、炭黑。',
-  '{"type":"speed","speed":0.8或1或1.2或1.5或1.8}',
-  '{"type":"timer","timer":"关闭|15 分钟|30 分钟|播完本章"}',
+  '{"type":"speed","speed":' + PLAY_SPEEDS.join('或') + '}',
+  '{"type":"timer","timer":"' + SLEEP_TIMERS.join('|') + '"}',
   '{"type":"playback","action":"play|pause|next|previous|seek","seconds":仅跳进度时提供}',
   '{"type":"read|listen|cast|details","bookId":"从书架中取准确 ID","chapter":可选章号}。配音只打开方案由用户确认，要求生成同样使用 cast。换本书听用 listen。',
   '{"type":"bookmark","bookId":"书籍ID","chapter":可选章号,"add":布尔值}，添加或取消书签。',
@@ -183,7 +193,10 @@ export async function planAgentOperations(
       })) } : {}),
     })),
   }), true, signal);
-  const plan = decodeAgentPlan(JSON.parse(result), books);
+  let output: unknown;
+  try { output = JSON.parse(result); }
+  catch { throw new Error('助手返回的操作格式无效，请重试'); }
+  const plan = decodeAgentPlan(output, books);
   const currentChapterRequested = /当前(?:阅读)?章|本章|这一章/.test(text) &&
     !/第\s*[0-9一二两三四五六七八九十百千万]+\s*[章节回]/.test(text);
   if (activeBook && currentChapterRequested) {

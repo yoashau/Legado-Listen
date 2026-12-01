@@ -326,6 +326,8 @@ Agent 面板不应只是聊天气泡列表。它应能展示：
 
 新的配音任务先打开方案，由用户选定章节并确认生成。删除书籍、清理缓存和取消任务使用各自的管理入口确认。「偏好与数据」提供「撤销上次 AI 设置」和「恢复默认偏好」，助手也能识别对应指令。恢复默认适用于外观、阅读排版、播放语速和定时。
 
+工具声明和实际接收的档位共用定义，书签以目标状态写入，重复添加同一书签只产生一条记录。配音任务从已保存的片段继续。参数校验和确认参考 [OpenAI Agents SDK 的工具调用](https://github.com/openai/openai-agents-js/blob/main/docs/src/content/docs/guides/human-in-the-loop.mdx)，恢复逻辑参考 [LangGraph 的重试与幂等说明](https://github.com/langchain-ai/docs/blob/main/src/oss/langgraph/fault-tolerance.mdx)。
+
 ## 5.2 初期不要做“Agent 大军”
 
 V0.x 建议采用：

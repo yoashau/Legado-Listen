@@ -184,15 +184,18 @@ export default function App() {
   }, [showToast]);
 
   const handleToggleReaderBookmark = useCallback(
-    (entry: Omit<ReaderBookmark, 'id' | 'createdAt'>) => {
+    (entry: Omit<ReaderBookmark, 'id' | 'createdAt'>, desired?: boolean) => {
       setReaderBookmarks((prev) => {
         const existing = prev.find(
           (b) => b.bookId === entry.bookId && b.chapterIndex === entry.chapterIndex
         );
-        if (existing) {
+        const shouldAdd = desired ?? !existing;
+        if (!shouldAdd) {
+          if (!existing) return prev;
           showToast('已取消本章书签');
           return prev.filter((b) => b.id !== existing.id);
         }
+        if (existing) return prev;
         showToast('已添加书签');
         return [
           {
@@ -476,6 +479,7 @@ export default function App() {
     const before = undone?.preferences ?? original;
     let next = before;
     const voiceChanges = new Map<string, VoiceChange>();
+    const bookmarkStates = new Map<string, boolean>();
     const receipts = undone ? [undone.text] : [];
     let entry: Extract<AgentOperation, { type: 'open' }> | undefined;
     let reset = false;
@@ -520,18 +524,19 @@ export default function App() {
               receipts.push('找不到需要标记的章节');
               break;
             }
-            const existing = readerBookmarks.find((bookmark) => bookmark.bookId === book.id && bookmark.chapterIndex === target.index);
-            if (operation.add && !existing) {
-              const excerpt = getChapterParagraphs(book, target)[0]?.slice(0, 100) || target.title;
-              handleToggleReaderBookmark({
-                bookId: book.id, chapterIndex: target.index, chapterTitle: target.title, paragraphIndex: 0,
-                excerpt, scrollRatio: readerScrollPositionsRef.current[`${book.id}:${target.index}`] ?? 0,
-              });
-              receipts.push(`已为「${target.title}」添加书签`);
-            } else if (!operation.add && existing) {
-              handleRemoveReaderBookmark(existing.id);
-              receipts.push(`已取消「${target.title}」的书签`);
-            } else receipts.push(operation.add ? '这一章已有书签' : '这一章没有书签');
+            const key = book.id + ':' + target.index;
+            const existing = bookmarkStates.get(key) ?? readerBookmarks.some((bookmark) => bookmark.bookId === book.id && bookmark.chapterIndex === target.index);
+            if (operation.add === existing) {
+              receipts.push(operation.add ? '这一章已有书签' : '这一章没有书签');
+              break;
+            }
+            const excerpt = getChapterParagraphs(book, target)[0]?.slice(0, 100) || target.title;
+            handleToggleReaderBookmark({
+              bookId: book.id, chapterIndex: target.index, chapterTitle: target.title, paragraphIndex: 0,
+              excerpt, scrollRatio: readerScrollPositionsRef.current[key] ?? 0,
+            }, operation.add);
+            bookmarkStates.set(key, operation.add);
+            receipts.push(`已${operation.add ? '为' : '取消'}「${target.title}」${operation.add ? '添加' : '的'}书签`);
           } else if (operation.type === 'read') {
             if (operation.chapter && !book.chapters.some((chapter) => chapter.index === operation.chapter && getChapterParagraphs(book, chapter).length)) {
               receipts.push(`第 ${operation.chapter} 章暂无可读正文`);
