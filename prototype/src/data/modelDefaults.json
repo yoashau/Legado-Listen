@@ -1,4 +1,0 @@
-{
-  "chatModel": "openai/gpt-4.1-mini",
-  "speechModel": "google/gemini-3.8-flash-tts"
-}

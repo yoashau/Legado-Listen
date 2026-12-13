@@ -1,0 +1,13 @@
+{
+  "name": "legado-android-synthesis",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && esbuild src/synthesis.ts --bundle --format=iife --platform=neutral --target=es2022 --minify --outfile=../build/synthesis/synthesis.js",
+    "test": "npm run build && node --experimental-strip-types --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

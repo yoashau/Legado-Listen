@@ -1,0 +1,4 @@
+{
+  "chatModel": "openai/gpt-6.2-sol",
+  "speechModel": "fish-audio/s3-pro:free"
+}
