@@ -1,44 +1,76 @@
-# Legado（阅读）
+# Legado Listen
 
-Legado 是一款 Android 阅读和听书应用，支持导入 TXT、EPUB 和小说书源，也可以给书中角色分配音色，合成有声书。
+Legado 是一款 Android 阅读和听书应用。你可以导入 TXT、EPUB，也可以在线找书。想把小说做成有声书时，可以只选感兴趣的章节，给旁白和每个角色分别挑选音色。
 
-[下载最新版 APK](https://github.com/yoashau/Legado-Listen/releases/latest) · Android 6.0 及以上
+[下载最新版](https://github.com/yoashau/Legado-Listen/releases/latest) · 支持 Android 6.0 及以上版本
 
-书源解析、JavaScript 登录和章节缓存沿用阅读 Sigma 3.26.021623。Android 的 AI 设置使用手机本地保存的 OpenRouter 密钥。书源和 AI 请求从手机直接发出。
+在发布页的 **Assets** 里下载以 `.apk` 结尾的文件。安装后，手机上显示的应用名是 **Legado**。
 
-## 构建
+## 添加书籍
 
-准备 Git、Python 3、Node.js 22 或更新版本、JDK 17 和 Android SDK 36。在项目根目录运行以下命令。
+第一次打开时，书架是空的。点「书架」右上角的 **＋**，选择一种方式添加书籍。
+
+- **导入书籍**　从手机里选择 TXT 或 EPUB 文件。
+- **搜索书籍**　输入书名或作者，在搜索结果中点「添加」。
+- **新建书稿**　自己填写书名和章节正文，也可以用一小段文字试试配音。
+
+点封面开始阅读。阅读时可以调整字体和字号，也可以添加书签。
+
+### 在线书源
+
+应用内置了 Pixiv 小说书源。在「发现」里点 Pixiv 旁的「登录」，登录后等 Pixiv 首页加载完成，再点右上角的勾确认。
+
+要添加其他书源，打开「我的 → 书源管理」，点右上角的 **＋**。可以输入书源链接、粘贴 JSON，或从手机中选择书源文件。
+
+## 给书配音
+
+只看书不需要配置模型。**识别角色和合成语音需要 OpenRouter API 密钥**，密钥保存在手机上。配音时，应用会把需要处理的正文发给 OpenRouter，所用模型可能收费。建议先试一章。
+
+1. 打开「我的 → 模型设置」，填入 OpenRouter API 密钥。分别测试文本模型和语音模型，点「保存设置」。
+2. 回到书架，长按封面，选「配音设置」。
+3. 选好章节范围，点「识别角色」。在角色列表里逐个试听，想换音色就点「换声」。
+4. 点「开始合成」。在「听书 → 合成队列」里可以查看进度。合成完成后，回到「听书」点「播放」。
+
+阅读时点耳机图标，可以从当前章节开始听。还没配音的章节会打开「配音设置」。播放器支持调速、定时关闭和悬浮字幕。
+
+**清理音频缓存会删除全部已合成的音频**，之后再听需要重新合成。
+
+## 从源码构建
+
+需要 Git、Python 3、Node.js 22 或更新版本、JDK 17 和 Android SDK 36。在仓库根目录运行以下命令。
 
 ```sh
 npm ci --prefix synthesis
 ./build.sh --prepare
 ```
 
-首次运行会下载固定版本的 Sigma。完成后，用 Android Studio 打开 `build/sigma/`。请在以下目录修改源码，然后重新运行 `./build.sh --prepare`。直接修改生成的工程可能会在下次构建时被覆盖。
+首次运行会下载 [阅读 Sigma 3.26.021623](https://github.com/Luoyacheng/legado-E/tree/4cfe9f7fd2f64507a80357c672c165cfee8d4c3c)。完成后，用 Android Studio 打开 `build/sigma/`。
 
-| 目录 | 内容 |
-| --- | --- |
-| [src/](src/) | Kotlin 和 Jetpack Compose 界面、应用逻辑、资源与测试 |
-| [synthesis/](synthesis/) | 有声书合成脚本与测试 |
-| [pixiv/](pixiv/) | 内置小说书源、登录脚本与同步工具 |
+应用源码和测试在 [src/](src/)，语音合成脚本在 [synthesis/](synthesis/)，内置书源在 [pixiv/](pixiv/)。修改后重新运行 `./build.sh --prepare`。直接改 `build/sigma/` 里的文件，下次构建时可能会被覆盖。
 
-### 构建签名 APK
+<details>
+<summary>构建签名 APK</summary>
 
-发布签名文件默认放在 `~/.config/legado/android-signing/`，也可以通过 `LEGADO_SIGNING_DIR` 指定目录。目录里保存 `release.p12` 和 `password`，密钥别名为 `legado-reader`。后续版本使用同一套签名文件才能覆盖升级。
+将签名文件 `release.p12` 和存放密码的 `password` 文件放在 `~/.config/legado/android-signing/`，或用 `LEGADO_SIGNING_DIR` 指定目录。密钥别名为 `legado-reader`。覆盖安装需要沿用同一套签名。
 
-发布新版本时，在 `prepare.py` 中更新 `versionName` 并递增 `versionCode`。运行 `./build.sh` 生成 `dist/Legado-<versionName>.apk`。正式应用包名是 `io.legado.reader`。
+发布新版前，在 [prepare.py](prepare.py) 中更新 `versionName` 并递增 `versionCode`。运行 `./build.sh`，安装包会生成在 `dist/Legado-<versionName>.apk`，包名为 `io.legado.reader`。
 
-## 试用
+</details>
 
-- 进入「发现 → 书源」，可以从网址、粘贴 JSON 或本地文件导入 Legado 小说规则。
-- 全新安装的书架为空。导入 TXT、EPUB 或书架备份时，系统会打开文件选择器。
-- APK 内置基于 [PixivSource](https://github.com/DowneyRem/PixivSource) 的小说书源，随应用升级。移除后可在书源管理中导入上述仓库地址恢复。登录后等 Pixiv 主页加载完成，点右上角的勾确认。
+<details>
+<summary>更新内置 Pixiv 书源</summary>
 
-## 更新内置 Pixiv 书源
+将 [PixivSource](https://github.com/DowneyRem/PixivSource) 克隆到本地，把下面的路径替换为该仓库的实际目录。
 
-将 PixivSource 克隆到本地，运行 `python3 pixiv/sync.py --sync /path/to/PixivSource`，检查 `git diff -- pixiv/upstream.json` 后重新准备工程。同步脚本读取该仓库当前提交中的 `pixiv.json`。
+```sh
+python3 pixiv/sync.py --sync /path/to/PixivSource
+git diff -- pixiv/upstream.json
+```
+
+脚本读取该仓库当前提交中的 `pixiv.json`。确认变更后，重新运行 `./build.sh --prepare`。
+
+</details>
 
 ## 许可
 
-Android 代码按 GPL-3.0 提供，生成的 APK 包含 [Sigma 固定版本](https://github.com/Luoyacheng/legado-E/tree/4cfe9f7fd2f64507a80357c672c165cfee8d4c3c) 的许可文本。
+Android 代码按 GPL-3.0 提供。安装包中包含 Sigma 的许可文本。
