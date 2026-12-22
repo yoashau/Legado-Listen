@@ -37,6 +37,14 @@ internal val ChapterItem.lineCount: Int
 internal fun ChapterItem.lineAt(index: Int): String? =
     paragraphs?.getOrNull(index) ?: cues?.getOrNull(index)?.text
 
+// Item zero is the heading. Count the scrolled part of long paragraphs as well.
+internal fun chapterPercent(lines: Int, item: Int, scrolledFraction: Float, atBookEnd: Boolean): Int? {
+    if (lines <= 0) return null
+    if (atBookEnd) return 100
+    if (item <= 0) return 0
+    return ((item - 1 + scrolledFraction.coerceIn(0f, 1f)) * 100 / lines).toInt().coerceIn(0, 100)
+}
+
 internal data class ReadingAnchor(val chapter: Int, val item: Int) {
     val key: Long get() = (chapter.toLong() shl 32) or item.toLong()
 

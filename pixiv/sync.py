@@ -24,7 +24,7 @@ def adapt(snapshot):
     source["bookSourceComment"] += "\nLegado / PixivSource " + snapshot["revision"]
     source["jsLib"] = replace_section(
         source["jsLib"], "function isLogin() {", "function checkLogin() {",
-        (ROOT / "session.js").read_text() + "\n",
+        (ROOT / "session.js").read_text(encoding="utf-8") + "\n",
     )
     # The Compose app has its own account controls. Keep search, catalog and content rules.
     source["loginUrl"] = "function login() { return loginPixiv() }\nfunction removeCookie() { clearPixivSession() }"
@@ -69,18 +69,18 @@ def main():
     args = parser.parse_args()
     if args.sync:
         def git(*params):
-            return subprocess.check_output(["git", "-C", args.sync, *params], text=True)
+            return subprocess.check_output(["git", "-C", args.sync, *params], encoding="utf-8")
         revision = git("rev-parse", "HEAD").strip()
         sources = json.loads(git("show", revision + ":pixiv.json"))
         source, = (item for item in sources if item["bookSourceUrl"] == KEY)
         snapshot = {"repository": "https://github.com/DowneyRem/PixivSource", "revision": revision, "source": source}
     else:
-        snapshot = json.loads(UPSTREAM.read_text())
+        snapshot = json.loads(UPSTREAM.read_text(encoding="utf-8"))
     adapted = adapt(snapshot)
     if args.sync:
-        UPSTREAM.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n")
+        UPSTREAM.write_bytes((json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     if args.output:
-        args.output.write_text(json.dumps(adapted, ensure_ascii=False, indent=2) + "\n")
+        args.output.write_bytes((json.dumps(adapted, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     print("PixivSource", snapshot["revision"], adapted["bookSourceComment"].splitlines()[2])
 
 

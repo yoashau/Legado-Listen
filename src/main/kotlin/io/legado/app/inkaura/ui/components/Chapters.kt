@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -20,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -30,7 +28,8 @@ import io.legado.app.inkaura.model.ChapterItem
 import io.legado.app.inkaura.ui.glass.GalleryTextField
 import io.legado.app.inkaura.ui.glass.GlassDialog
 import io.legado.app.inkaura.ui.glass.GlassIconButton
-import io.legado.app.inkaura.ui.glass.liquidGlassInset
+import io.legado.app.inkaura.ui.glass.glassControlTint
+import io.legado.app.inkaura.ui.glass.glassMenuSurface
 import io.legado.app.inkaura.ui.glass.verticalFadingEdge
 import io.legado.app.inkaura.ui.theme.LocalLegadoColors
 import io.legado.app.inkaura.ui.theme.LocalPageMetrics
@@ -48,7 +47,7 @@ internal fun ChapterRow(
     Row(
         modifier = Modifier.fillMaxWidth()
             .semantics { selected = current }
-            .then(if (current) Modifier.background(colors.accentSoft) else Modifier)
+            .then(if (current) Modifier.background(glassControlTint(selected = true)) else Modifier)
             .clickable(onClick = onSelect)
             .heightIn(min = 50.dp).padding(horizontal = LocalPageMetrics.current.inset, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -114,11 +113,10 @@ internal fun ChapterPicker(
             FilterField(query, { query = it }, "章节名或章号", onSubmit = { filtered.singleOrNull()?.let(onSelect) })
             Spacer(Modifier.height(12.dp))
         }
-        val shape = RoundedCornerShape(18.dp)
         Box(
             modifier = Modifier.fillMaxWidth()
                 .then(if (chapters.size > 10) Modifier.height(360.dp) else Modifier.heightIn(max = 360.dp))
-                .liquidGlassInset(shape).clip(shape),
+                .glassMenuSurface(),
         ) {
             if (filtered.isEmpty()) {
                 Text(

@@ -89,7 +89,7 @@ import io.legado.app.inkaura.ui.glass.GlassSlider
 import io.legado.app.inkaura.ui.glass.LiquidGlassOrbButton
 import io.legado.app.inkaura.ui.glass.liquidGlassChrome
 import io.legado.app.inkaura.ui.glass.liquidGlassContainer
-import io.legado.app.inkaura.ui.glass.liquidGlassInset
+import io.legado.app.inkaura.ui.glass.glassMenuSurface
 import io.legado.app.inkaura.ui.glass.verticalFadingEdge
 import io.legado.app.inkaura.ui.theme.AmbientGalleryCanvas
 import io.legado.app.inkaura.ui.theme.LocalCanvasBackdrop
@@ -610,10 +610,9 @@ internal fun PlayerScreen(
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(18.dp),
                 )
             } else {
-                val shape = RoundedCornerShape(18.dp)
                 LazyColumn(
                     modifier = Modifier.weight(1f, fill = false).heightIn(max = 340.dp)
-                        .liquidGlassInset(shape).clip(shape).verticalFadingEdge(10.dp, 12.dp),
+                        .glassMenuSurface().verticalFadingEdge(10.dp, 12.dp),
                 ) {
                     itemsIndexed(book.cast, key = { _, it -> it.id }) { idx, role ->
                         if (idx > 0) RowDivider()

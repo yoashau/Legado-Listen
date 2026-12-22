@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import io.legado.app.inkaura.ui.glass.GlassIconButton
+import io.legado.app.inkaura.ui.glass.glassControlTint
 import io.legado.app.inkaura.ui.glass.glassFinish
 import io.legado.app.inkaura.ui.glass.liquidGlassChrome
 import io.legado.app.inkaura.ui.theme.LocalLegadoColors
@@ -90,7 +91,10 @@ internal fun RowScope.StageAction(
     val shape = RoundedCornerShape(22.dp)
     Column(
         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-            .then(if (active) Modifier.glassFinish(shape) else Modifier.clip(shape))
+            .then(
+                if (active) Modifier.glassFinish(shape, glassControlTint(selected = true), raised = true)
+                else Modifier.clip(shape)
+            )
             .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

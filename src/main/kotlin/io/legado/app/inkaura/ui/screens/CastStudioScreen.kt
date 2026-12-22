@@ -54,6 +54,7 @@ import io.legado.app.inkaura.ui.glass.FullScreenTopBar
 import io.legado.app.inkaura.ui.glass.GallerySurfaceCard
 import io.legado.app.inkaura.ui.glass.GlassActionPill
 import io.legado.app.inkaura.ui.glass.GlassIconButton
+import io.legado.app.inkaura.ui.glass.GlassLayer
 import io.legado.app.inkaura.ui.glass.GlassProgress
 import io.legado.app.inkaura.ui.glass.GlassToolGroup
 import io.legado.app.inkaura.ui.glass.LiquidGlassOrbButton
@@ -226,47 +227,51 @@ internal fun CastStudioScreen(appState: LegadoAppState, bookId: String) {
                 }
             }
         }
-        Row(
+        GlassLayer(
             modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = metrics.gutter, vertical = 14.dp)
-                .widthIn(max = 436.dp).fillMaxWidth()
-                .liquidGlassChrome(CircleShape, backdrop = background).padding(9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .widthIn(max = 436.dp).fillMaxWidth(),
+            surface = { liquidGlassChrome(CircleShape, backdrop = background) },
         ) {
-            val short = metrics.compact || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
-            if (analysis == null) {
-                GlassActionPill(
-                    label = analysisLabel,
-                    icon = if (short || (!allReady && bands.isNotEmpty())) null else Icons.Rounded.AutoAwesome,
-                    modifier = Modifier.weight(1f), enabled = chapters.isNotEmpty(),
-                    onClick = {
-                        withKey {
-                            if (complete) confirmRestart = true
-                            else appState.analyzeBookCast(book.id, range.start, range.end)
-                        }
-                    },
-                )
-            } else {
-                GlassActionPill(
-                    label = if (analysis.pausing) "暂停中" else "暂停识别",
-                    icon = if (short) null else Icons.Rounded.Pause,
-                    enabled = !analysis.pausing, modifier = Modifier.weight(1f),
-                    onClick = { appState.pauseCastAnalysis(book.id) },
-                )
-            }
-            if (allReady) {
-                GlassActionPill(
-                    "开始听书", play, Modifier.weight(1f), primary = true,
-                    icon = if (short) null else Icons.Rounded.Headphones,
-                )
-            } else {
-                if (bands.isNotEmpty()) GlassIconButton(Icons.Rounded.Headphones, "听书", play)
-                GlassActionPill(
-                    "开始合成", modifier = Modifier.weight(1f), primary = true,
-                    icon = if (short || bands.isNotEmpty()) null else Icons.Rounded.GraphicEq,
-                    enabled = chapters.isNotEmpty() && analysis == null,
-                    onClick = { withKey { appState.startChapterSynthesis(book.id, range.start, range.end) } },
-                )
+            Row(
+                modifier = Modifier.padding(9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val short = metrics.compact || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+                if (analysis == null) {
+                    GlassActionPill(
+                        label = analysisLabel,
+                        icon = if (short || (!allReady && bands.isNotEmpty())) null else Icons.Rounded.AutoAwesome,
+                        modifier = Modifier.weight(1f), enabled = chapters.isNotEmpty(),
+                        onClick = {
+                            withKey {
+                                if (complete) confirmRestart = true
+                                else appState.analyzeBookCast(book.id, range.start, range.end)
+                            }
+                        },
+                    )
+                } else {
+                    GlassActionPill(
+                        label = if (analysis.pausing) "暂停中" else "暂停识别",
+                        icon = if (short) null else Icons.Rounded.Pause,
+                        enabled = !analysis.pausing, modifier = Modifier.weight(1f),
+                        onClick = { appState.pauseCastAnalysis(book.id) },
+                    )
+                }
+                if (allReady) {
+                    GlassActionPill(
+                        "开始听书", play, Modifier.weight(1f), primary = true,
+                        icon = if (short) null else Icons.Rounded.Headphones,
+                    )
+                } else {
+                    if (bands.isNotEmpty()) GlassIconButton(Icons.Rounded.Headphones, "听书", play)
+                    GlassActionPill(
+                        "开始合成", modifier = Modifier.weight(1f), primary = true,
+                        icon = if (short || bands.isNotEmpty()) null else Icons.Rounded.GraphicEq,
+                        enabled = chapters.isNotEmpty() && analysis == null,
+                        onClick = { withKey { appState.startChapterSynthesis(book.id, range.start, range.end) } },
+                    )
+                }
             }
         }
     }

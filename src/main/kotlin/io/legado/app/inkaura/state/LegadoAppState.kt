@@ -492,29 +492,46 @@ internal class LegadoAppState(
             runCatching {
                 val uri = pickDocument(arrayOf("text/plain", "application/epub+zip", "application/octet-stream", "*/*"))
                     ?: return@launch
-                importBookFromUri(
-                    uri = uri,
-                    mimeType = null,
-                    requireExplicitExt = true,
-                    openReaderDirectly = false,
-                )
+                val (book, existing) = importBookFromUri(uri, null, requireExplicitExt = true)
+                showToast(if (existing) "书架已有《${book.title}》" else "已导入《${book.title}》（${book.totalChapters} 章）")
+                navigateTo(NavRoute.BookDetail(book.id))
             }.onFailure {
                 if (it !is CancellationException) showToast(it.message ?: "导入书籍失败")
             }
         }
     }
 
-    fun importAndOpenExternalBookUri(uri: Uri, mimeType: String? = null) {
+    var sharedPassage by mutableStateOf<SharedPassage?>(null)
+        private set
+
+    fun consumeSharedPassage() {
+        sharedPassage = null
+    }
+
+    fun openExternalBook(uri: Uri?, mimeType: String?, text: String) {
         scope.launch {
             runCatching {
-                importBookFromUri(
-                    uri = uri,
-                    mimeType = mimeType,
-                    requireExplicitExt = false,
-                    openReaderDirectly = true,
-                )
+                val book = when (uri?.scheme) {
+                    "file", "content" -> importBookFromUri(uri, mimeType, requireExplicitExt = false).first
+                    else -> null
+                }
+                repositoryReady.await()
+                val candidates = if (book == null) books else listOf(book)
+                val passage = withContext(Dispatchers.Default) { findSharedPassage(candidates, text) }
+                val id = book?.id ?: passage?.bookId
+                if (id == null) {
+                    showToast("未收到书籍文件，请在文件管理器中用 Legado 打开 TXT 或 EPUB")
+                    return@launch
+                }
+                sharedPassage = passage
+                openReader(id, passage?.chapter)
             }.onFailure {
-                if (it !is CancellationException) showToast(it.message ?: "打开书籍失败")
+                when (it) {
+                    is CancellationException -> throw it
+                    is SecurityException, is java.io.IOException ->
+                        showToast("无法读取分享的文件，请在书架点「＋」重新选择文件")
+                    else -> showToast(it.message ?: "打开失败，请检查文件是否为 TXT 或 EPUB")
+                }
             }
         }
     }
@@ -523,32 +540,21 @@ internal class LegadoAppState(
         uri: Uri,
         mimeType: String?,
         requireExplicitExt: Boolean,
-        openReaderDirectly: Boolean,
-    ) {
+    ): Pair<BookItem, Boolean> {
         val (rawName, bytes) = readUriBytes(uri, 36_000_000)
+        require(bytes.isNotEmpty()) { "书籍文件为空，请重新选择文件" }
         repositoryReady.await()
         val ext = resolveBookExtension(uri, rawName, mimeType, bytes, requireExplicitExt)
         val effectiveName = ensureBookExtension(rawName, ext)
         val imported = withContext(Dispatchers.IO) { LocalBookImporter.importBytes(effectiveName, bytes, repo.coversDir) }
         val existing = books.firstOrNull { it.id == imported.id }
-        val targetBook = if (existing != null) {
-            existing
-        } else {
-            val savedBook = imported.copy(lastReadAt = System.currentTimeMillis())
-            val nextBooks = mergeBookIntoShelf(savedBook)
-            books = nextBooks
-            activeBookId = savedBook.id
-            withContext(Dispatchers.IO) { saveCurrentBooks() }
-            savePlaybackMetaAsync()
-            savedBook
-        }
-        if (openReaderDirectly) {
-            showToast(if (existing != null) "已打开《${targetBook.title}》" else "已导入并打开《${targetBook.title}》")
-            openReader(targetBook.id)
-        } else {
-            showToast(if (existing != null) "书架已有《${targetBook.title}》" else "已导入《${targetBook.title}》（${targetBook.totalChapters} 章）")
-            navigateTo(NavRoute.BookDetail(targetBook.id))
-        }
+        if (existing != null) return existing to true
+        val savedBook = imported.copy(lastReadAt = System.currentTimeMillis())
+        books = mergeBookIntoShelf(savedBook)
+        activeBookId = savedBook.id
+        withContext(Dispatchers.IO) { saveCurrentBooks() }
+        savePlaybackMetaAsync()
+        return savedBook to false
     }
 
     private fun resolveBookExtension(
@@ -573,9 +579,7 @@ internal class LegadoAppState(
             nameExt == "txt" || nameExt == "epub" -> nameExt
             pathExt == "txt" || pathExt == "epub" -> pathExt
             requireExplicitExt -> error("请选择 .txt 或 .epub 书籍文件")
-            resolvedMime == "application/epub+zip" -> "epub"
-            resolvedMime.startsWith("text/") -> "txt"
-            isZipHeader -> "epub"
+            isZipHeader || resolvedMime == "application/epub+zip" || resolvedMime == "application/epub" -> "epub"
             else -> "txt"
         }
     }
@@ -2075,6 +2079,28 @@ internal class LegadoAppState(
     fun close() {
         auditionPlayer.stop()
     }
+}
+
+internal data class SharedPassage(val bookId: String, val chapter: Int, val item: Int)
+
+// A share may contain a selected passage alongside a book link or file.
+// Only jump when the excerpt identifies a single paragraph.
+internal fun findSharedPassage(books: List<BookItem>, text: String): SharedPassage? {
+    val excerpt = text.lineSequence().map { it.trim() }
+        .filter { it.length >= 12 && !it.contains("://") }
+        .maxByOrNull { it.length } ?: return null
+    var match: SharedPassage? = null
+    for (book in books) {
+        for (chapter in book.chapters) {
+            chapter.paragraphs?.forEachIndexed { index, paragraph ->
+                if (excerpt in paragraph) {
+                    if (match != null) return null
+                    match = SharedPassage(book.id, chapter.index, index + 1)
+                }
+            }
+        }
+    }
+    return match
 }
 
 internal fun BookItem.withoutCompletedTasks(): BookItem {

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
@@ -39,7 +38,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +60,7 @@ import io.legado.app.inkaura.ui.glass.GlassActionPill
 import io.legado.app.inkaura.ui.glass.GlassDialog
 import io.legado.app.inkaura.ui.glass.GlassTextButton
 import io.legado.app.inkaura.ui.glass.LiquidGlassOrbButton
-import io.legado.app.inkaura.ui.glass.liquidGlassInset
+import io.legado.app.inkaura.ui.glass.glassMenuSurface
 import io.legado.app.inkaura.ui.glass.verticalFadingEdge
 import io.legado.app.inkaura.ui.theme.LocalLegadoColors
 import io.legado.app.inkaura.ui.theme.LocalPageMetrics
@@ -264,10 +262,9 @@ internal fun BookSearchScreen(appState: LegadoAppState, search: BookSearchSessio
     if (picking) {
         GlassDialog({ picking = false }) {
             DialogTitle("选择书源")
-            val panel = RoundedCornerShape(18.dp)
             LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                    .liquidGlassInset(panel).clip(panel).verticalFadingEdge(8.dp, 10.dp),
+                    .glassMenuSurface().verticalFadingEdge(8.dp, 10.dp),
             ) {
                 items(enabled.size + 1) { i ->
                     val entry = enabled.getOrNull(i - 1)

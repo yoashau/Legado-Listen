@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.inkaura.state.LegadoAppState
@@ -76,24 +77,26 @@ class InkAuraActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val action = intent?.action ?: return
-        val uri: Uri? = when (action) {
-            Intent.ACTION_VIEW -> intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            Intent.ACTION_SEND -> {
-                val streamUri = if (Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
-                }
-                streamUri ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            }
-            else -> null
+        intent ?: return
+        val streams = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
         }
-        if (uri != null) {
-            appState.importAndOpenExternalBookUri(uri, intent.type)
-            setIntent(Intent(Intent.ACTION_MAIN))
+        setIntent(Intent(Intent.ACTION_MAIN))
+        val items = intent.clipData?.let { clip -> List(clip.itemCount, clip::getItemAt) }.orEmpty()
+        val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+            ?: items.firstNotNullOfOrNull { it.text })?.toString()?.trim().orEmpty()
+        val files = streams.ifEmpty { items.mapNotNull { it.uri } }.distinct()
+        if (files.size > 1) {
+            appState.showToast("请一次分享一本 TXT 或 EPUB 书籍")
+            return
         }
+        val uri = files.singleOrNull() ?: intent.data
+            ?: text.takeIf { it.startsWith("content://") && it.none(Char::isWhitespace) }?.let(Uri::parse)
+        appState.openExternalBook(uri, intent.type, text)
     }
 
     override fun onStart() {

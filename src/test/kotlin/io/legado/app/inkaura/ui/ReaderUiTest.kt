@@ -10,6 +10,8 @@ import io.legado.app.inkaura.model.ChapterRange
 import io.legado.app.inkaura.model.DialogueCue
 import io.legado.app.inkaura.model.PartialAudio
 import io.legado.app.inkaura.model.VoiceAlternative
+import io.legado.app.inkaura.state.SharedPassage
+import io.legado.app.inkaura.state.findSharedPassage
 import io.legado.app.inkaura.state.withoutCompletedTasks
 import io.legado.app.inkaura.ui.components.RangeEnd
 import io.legado.app.inkaura.ui.components.ReaderFlow
@@ -17,6 +19,7 @@ import io.legado.app.inkaura.ui.components.ReadingAnchor
 import io.legado.app.inkaura.ui.components.audioBands
 import io.legado.app.inkaura.ui.components.chapterAt
 import io.legado.app.inkaura.ui.components.chapterFraction
+import io.legado.app.inkaura.ui.components.chapterPercent
 import io.legado.app.inkaura.ui.components.clampTo
 import io.legado.app.inkaura.ui.components.findChapters
 import io.legado.app.inkaura.ui.components.findInBook
@@ -31,6 +34,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderUiTest {
+    @Test fun progressTracksTheTopParagraphAndResetsAtTheNextHeading() {
+        assertEquals(0, chapterPercent(4, 0, 0.5f, false))
+        assertEquals(25, chapterPercent(4, 2, 0f, false))
+        assertEquals(75, chapterPercent(1, 1, 0.75f, false))
+        assertEquals(100, chapterPercent(4, 4, 1f, false))
+        assertEquals(100, chapterPercent(1, 0, 0f, true))
+        assertNull(chapterPercent(0, 1, 0f, true))
+    }
+
+    @Test fun sharedExcerptMustIdentifyOneParagraph() {
+        val excerpt = "天色暗下来，远处亮起了第一盏灯。"
+        val book = BookItem("book", "归途", "作者", "TXT", chapters = listOf(
+            ChapterItem(2, "夜", paragraphs = listOf("序", "后来，$excerpt")),
+        ))
+        assertEquals(SharedPassage("book", 2, 2), findSharedPassage(listOf(book), "《归途》\n$excerpt\nhttps://example.org"))
+        assertNull(findSharedPassage(listOf(book), "https://example.org"))
+        assertNull(findSharedPassage(listOf(book), "远处"))
+        assertNull(findSharedPassage(listOf(book, book.copy(id = "other")), excerpt))
+    }
+
     @Test fun continuousFlowHasNoGapBetweenTheLastLineAndNextHeading() {
         val chapters = (1..2601).map { i -> ChapterItem(i, "第${i}章", paragraphs = List(i % 7 + 1) { "正文" }) }
         val flow = ReaderFlow(chapters)

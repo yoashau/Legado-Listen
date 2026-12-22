@@ -2,6 +2,7 @@
 """Apply the app overlay to a generated checkout of the pinned Sigma revision."""
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ kotlin = "app/src/main/java/io/legado/app"
 
 def upstream_text(path):
     return subprocess.check_output(
-        ["git", "-C", str(upstream), "show", f"HEAD:{path}"], text=True
+        ["git", "-C", str(upstream), "show", f"HEAD:{path}"], encoding="utf-8"
     )
 
 def update(path, replacements):
@@ -23,7 +24,7 @@ def update(path, replacements):
         if old not in contents:
             raise ValueError(f"Missing expected upstream text in {path}: {old}")
         contents = contents.replace(old, new)
-    (upstream / path).write_text(contents)
+    (upstream / path).write_text(contents, encoding="utf-8")
 
 update("app/build.gradle", [
     ("    alias libs.plugins.google.services\n",
@@ -61,6 +62,17 @@ update("build.gradle", [
     ("    alias libs.plugins.google.services apply false\n",
      "    id 'org.jetbrains.kotlin.plugin.compose' version '2.3.0' apply false\n"),
 ])
+if sys.platform == "win32":
+    # KSP cannot relativize Glide's dependency classes across Windows drives.
+    gradle_home = Path(os.environ.get("GRADLE_USER_HOME") or Path.home() / ".gradle")
+    # Running tests and R8 in the same daemon exhausted Sigma's 512 MiB limit.
+    properties = upstream_text("gradle.properties").replace(
+        "-XX:MaxMetaspaceSize=512m", "-XX:MaxMetaspaceSize=1g"
+    )
+    if gradle_home.resolve().drive.lower() != upstream.drive.lower():
+        properties += "\nksp.incremental=false\n"
+    (upstream / "gradle.properties").write_bytes(properties.encode("utf-8"))
+
 proguard_text = upstream_text("app/proguard-rules.pro") + """
 # Kyant0 Liquid Glass Backdrop & Shapes
 -keep class com.kyant.backdrop.** { *; }
@@ -68,7 +80,7 @@ proguard_text = upstream_text("app/proguard-rules.pro") + """
 -dontwarn com.kyant.backdrop.**
 -dontwarn com.kyant.shapes.**
 """
-(upstream / "app/proguard-rules.pro").write_text(proguard_text)
+(upstream / "app/proguard-rules.pro").write_text(proguard_text, encoding="utf-8")
 
 # Require normal certificate validation in both rule requests and login WebViews.
 update(f"{kotlin}/help/http/HttpHelper.kt", [
@@ -147,13 +159,19 @@ for component in list(application):
         for intent_filter in list(component.findall("intent-filter")):
             component.remove(intent_filter)
     for intent_filter in list(component.findall("intent-filter")):
+        if component_name == ".receiver.SharedReceiverActivity" and any(
+            action.get(android + "name") == "android.intent.action.SEND"
+            for action in intent_filter.findall("action")
+        ):
+            component.remove(intent_filter)
+            continue
         if any(category.get(android + "name") == "android.intent.category.LAUNCHER"
                for category in intent_filter.findall("category")):
             component.remove(intent_filter)
 activity = ET.SubElement(application, "activity", {
     android + "name": ".inkaura.InkAuraActivity",
     android + "exported": "true",
-    android + "launchMode": "singleTop",
+    android + "launchMode": "singleTask",
     android + "windowSoftInputMode": "adjustResize",
     android + "configChanges": "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode",
 })
@@ -167,7 +185,8 @@ ET.SubElement(view_mime_filter, "category", {android + "name": "android.intent.c
 ET.SubElement(view_mime_filter, "category", {android + "name": "android.intent.category.BROWSABLE"})
 for scheme in ("content", "file"):
     ET.SubElement(view_mime_filter, "data", {android + "scheme": scheme})
-for mime in ("text/plain", "application/epub+zip", "application/octet-stream"):
+book_mimes = ("text/plain", "text/txt", "application/epub+zip", "application/epub", "application/octet-stream")
+for mime in book_mimes:
     ET.SubElement(view_mime_filter, "data", {android + "mimeType": mime})
 
 book_path_patterns = (
@@ -194,8 +213,9 @@ for include_wildcard_mime in (True, False):
 
 send_filter = ET.SubElement(activity, "intent-filter")
 ET.SubElement(send_filter, "action", {android + "name": "android.intent.action.SEND"})
+ET.SubElement(send_filter, "action", {android + "name": "android.intent.action.SEND_MULTIPLE"})
 ET.SubElement(send_filter, "category", {android + "name": "android.intent.category.DEFAULT"})
-for mime in ("text/plain", "application/epub+zip", "application/octet-stream"):
+for mime in book_mimes:
     ET.SubElement(send_filter, "data", {android + "mimeType": mime})
 ET.SubElement(application, "service", {
     android + "name": ".inkaura.ModelWorkService",

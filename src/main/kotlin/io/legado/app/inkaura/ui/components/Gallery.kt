@@ -46,9 +46,10 @@ import com.kyant.backdrop.effects.lens
 import io.legado.app.inkaura.ui.glass.GallerySurfaceCard
 import io.legado.app.inkaura.ui.glass.GlassActionPill
 import io.legado.app.inkaura.ui.glass.GlassDialog
+import io.legado.app.inkaura.ui.glass.GlassLayer
 import io.legado.app.inkaura.ui.glass.GlassSegments
 import io.legado.app.inkaura.ui.glass.glassFinish
-import io.legado.app.inkaura.ui.glass.liquidGlassInset
+import io.legado.app.inkaura.ui.glass.glassMenuSurface
 import io.legado.app.inkaura.ui.glass.resolveContainerGlassSpec
 import io.legado.app.inkaura.ui.glass.verticalFadingEdge
 import io.legado.app.inkaura.ui.theme.LocalCanvasBackdrop
@@ -199,13 +200,11 @@ internal fun <T> LazyListScope.glassRows(
         val spec = resolveContainerGlassSpec(LocalGlassClarity.current, colors.isDark)
         val fill = if (colors.isDark) Color.White.copy(alpha = spec.surfaceColor.alpha * 0.115f) else spec.surfaceColor
         val canvas = LocalCanvasBackdrop.current
-        Box(
+        GlassLayer(
             Modifier.fillMaxWidth().padding(top = if (first && title != null) 16.dp else 0.dp).clip(shape),
-            propagateMinConstraints = true,
-        ) {
-            if (canvas != null && Build.VERSION.SDK_INT >= 33) {
-                Box(
-                    Modifier.matchParentSize()
+            surface = {
+                val lens = if (canvas != null && Build.VERSION.SDK_INT >= 33) {
+                    this
                         .layout { measurable, bounds ->
                             val topPad = if (first) 0 else 32.dp.roundToPx()
                             val bottomPad = if (last) 0 else 32.dp.roundToPx()
@@ -219,22 +218,24 @@ internal fun <T> LazyListScope.glassRows(
                                 blur(spec.blurDp.toPx())
                                 lens(spec.refractionHeightDp.toPx(), spec.refractionAmountDp.toPx())
                             },
-                        ),
-                )
-            }
-            Column(Modifier.fillMaxWidth().background(fill).drawBehind {
-                val radius = 24.dp.toPx()
-                val padTop = if (first) 0f else radius
-                val padBottom = if (last) 0f else radius
-                val rim = Color.White.copy(alpha = if (colors.isDark) 0.135f else 0.56f)
-                val extended = Size(size.width, size.height + padTop + padBottom)
-                val origin = Offset(0f, -padTop)
-                drawRoundRect(
-                    Brush.horizontalGradient(listOf(rim.copy(alpha = rim.alpha * 0.11f), Color.Transparent)),
-                    origin, extended, CornerRadius(radius),
-                )
-                drawRoundRect(rim, origin, extended, CornerRadius(radius), style = Stroke(1.35.dp.toPx()))
-            }) {
+                        )
+                } else this
+                lens.background(fill).drawBehind {
+                    val radius = 24.dp.toPx()
+                    val padTop = if (first) 0f else radius
+                    val padBottom = if (last) 0f else radius
+                    val rim = Color.White.copy(alpha = if (colors.isDark) 0.135f else 0.56f)
+                    val extended = Size(size.width, size.height + padTop + padBottom)
+                    val origin = Offset(0f, -padTop)
+                    drawRoundRect(
+                        Brush.horizontalGradient(listOf(rim.copy(alpha = rim.alpha * 0.11f), Color.Transparent)),
+                        origin, extended, CornerRadius(radius),
+                    )
+                    drawRoundRect(rim, origin, extended, CornerRadius(radius), style = Stroke(1.35.dp.toPx()))
+                }
+            },
+        ) {
+            Column(Modifier.fillMaxWidth()) {
                 if (first && title != null) PanelHeading(title, detail)
                 if (!first && divided) RowDivider(indent)
                 content(item)
@@ -264,7 +265,7 @@ internal fun GalleryEmpty(
 }
 
 @Composable
-internal fun DialogTitle(title: String, detail: String? = null) {
+internal fun DialogTitle(title: String, detail: String? = null, bottomSpacing: Dp = 16.dp) {
     val colors = LocalLegadoColors.current
     Text(
         title, style = MaterialTheme.typography.titleLarge, color = colors.inkPrimary,
@@ -277,7 +278,7 @@ internal fun DialogTitle(title: String, detail: String? = null) {
             maxLines = 3, overflow = TextOverflow.Ellipsis,
         )
     }
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(bottomSpacing))
 }
 
 @Composable
@@ -299,14 +300,11 @@ internal fun ActionMenu(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     GlassDialog(onDismiss = onDismiss) {
-        Column(Modifier.dialogScroll()) {
-            DialogTitle(title, detail)
-            Column(
-                modifier = Modifier.fillMaxWidth().liquidGlassInset(RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp)),
-                content = content,
-            )
-        }
+        DialogTitle(title, detail)
+        Column(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).glassMenuSurface().dialogScroll(),
+            content = content,
+        )
     }
 }
 
@@ -393,9 +391,10 @@ internal fun ImportDialog(
     val scroll = rememberScrollState()
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     GlassDialog(onDismiss = { if (!busy) onDismiss() }) {
-        DialogTitle(title)
+        // Keep space for the first row's shadow inside the scroll viewport.
+        DialogTitle(title, bottomSpacing = 8.dp)
         Column(
-            Modifier.weight(1f, fill = false).dialogScroll(scroll),
+            Modifier.weight(1f, fill = false).dialogScroll(scroll).padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(

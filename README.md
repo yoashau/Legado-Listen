@@ -37,23 +37,29 @@ Legado 是一款 Android 阅读和听书应用。你可以导入 TXT、EPUB，�
 
 ## 从源码构建
 
-需要 Git、Python 3、Node.js 22 或更新版本、JDK 17 和 Android SDK 36。在仓库根目录运行以下命令。
+需要 Git、Python 3、Node.js 22 或更新版本、JDK 17、Android SDK Platform 36 和 Build-Tools 35.0.0。将 `ANDROID_HOME` 指向 SDK 目录。构建会调用 Sigma 自带的 Gradle Wrapper。
+
+在仓库根目录运行以下命令。Windows 使用 PowerShell，Linux 和 macOS 上可以将 `python` 换成 `python3`，也可以继续使用 `./build.sh`。
 
 ```sh
 npm ci --prefix synthesis
-./build.sh --prepare
+python build.py --prepare
 ```
 
 首次运行会下载 [阅读 Sigma 3.26.021623](https://github.com/Luoyacheng/legado-E/tree/4cfe9f7fd2f64507a80357c672c165cfee8d4c3c)。完成后，用 Android Studio 打开 `build/sigma/`。
 
-应用源码和测试在 [src/](src/)，语音合成脚本在 [synthesis/](synthesis/)，内置书源在 [pixiv/](pixiv/)。修改后重新运行 `./build.sh --prepare`。直接改 `build/sigma/` 里的文件，下次构建时可能会被覆盖。
+应用源码和测试在 [src/](src/)，语音合成脚本在 [synthesis/](synthesis/)，内置书源在 [pixiv/](pixiv/)。修改后重新运行 `python build.py --prepare`。直接改 `build/sigma/` 里的文件，下次构建时可能会被覆盖。
+
+运行 `python build.py --test` 可重新准备工程并执行语音合成测试和 InkAura 单元测试。准备工程和测试都不需要签名文件。
+
+在 Windows 上，如果项目和 Gradle 用户目录位于不同盘符，准备脚本会在生成的工程中关闭 KSP 增量处理，避免 Glide 生成代码时出现跨盘路径错误。其他项目的设置保持不变。
 
 <details>
 <summary>构建签名 APK</summary>
 
-将签名文件 `release.p12` 和存放密码的 `password` 文件放在 `~/.config/legado/android-signing/`，或用 `LEGADO_SIGNING_DIR` 指定目录。密钥别名为 `legado-reader`。覆盖安装需要沿用同一套签名。
+将签名文件 `release.p12` 和存放密码的 `password` 文件放在 `~/.config/legado/android-signing/`（Windows 默认在 `%USERPROFILE%\.config\legado\android-signing\`），或用 `LEGADO_SIGNING_DIR` 指定目录。密钥别名为 `legado-reader`。覆盖安装需要沿用同一套签名。
 
-发布新版前，在 [prepare.py](prepare.py) 中更新 `versionName` 并递增 `versionCode`。运行 `./build.sh`，安装包会生成在 `dist/Legado-<versionName>.apk`，包名为 `io.legado.reader`。
+发布新版前，在 [prepare.py](prepare.py) 中更新 `versionName` 并递增 `versionCode`。运行 `python build.py`，安装包会生成在 `dist/Legado-<versionName>.apk`，包名为 `io.legado.reader`。
 
 </details>
 
@@ -63,11 +69,11 @@ npm ci --prefix synthesis
 将 [PixivSource](https://github.com/DowneyRem/PixivSource) 克隆到本地，把下面的路径替换为该仓库的实际目录。
 
 ```sh
-python3 pixiv/sync.py --sync /path/to/PixivSource
+python pixiv/sync.py --sync /path/to/PixivSource
 git diff -- pixiv/upstream.json
 ```
 
-脚本读取该仓库当前提交中的 `pixiv.json`。确认变更后，重新运行 `./build.sh --prepare`。
+脚本读取该仓库当前提交中的 `pixiv.json`。确认变更后，重新运行 `python build.py --prepare`。
 
 </details>
 

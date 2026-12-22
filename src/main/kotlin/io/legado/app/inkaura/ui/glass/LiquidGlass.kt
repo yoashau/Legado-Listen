@@ -85,7 +85,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -106,6 +105,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -119,6 +119,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -152,7 +153,7 @@ internal data class LiquidGlassSpec(
     val refractionHeightDp: Dp,
     val refractionAmountDp: Dp,
     val surfaceColor: Color,
-    val capsuleTint: Color,
+    val selectionTint: Color,
     val rimAlpha: Float,
     val shadowAlpha: Float,
 )
@@ -164,7 +165,7 @@ internal fun resolveLiquidGlassSpec(clarity: GlassClarityPreset, isDark: Boolean
             refractionHeightDp = 16.dp,
             refractionAmountDp = 26.dp,
             surfaceColor = if (isDark) Color(0xFF141B26).copy(alpha = 0.48f) else Color.White.copy(alpha = 0.45f),
-            capsuleTint = if (isDark) Color(0xFF72A9F2).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.28f),
+            selectionTint = if (isDark) Color(0xFF72A9F2).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.28f),
             rimAlpha = if (isDark) 0.26f else 0.42f,
             shadowAlpha = if (isDark) 0.30f else 0.08f,
         )
@@ -173,7 +174,7 @@ internal fun resolveLiquidGlassSpec(clarity: GlassClarityPreset, isDark: Boolean
             refractionHeightDp = 14.dp,
             refractionAmountDp = 22.dp,
             surfaceColor = if (isDark) Color(0xFF151C28).copy(alpha = 0.60f) else Color.White.copy(alpha = 0.55f),
-            capsuleTint = if (isDark) Color(0xFF72A9F2).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.44f),
+            selectionTint = if (isDark) Color(0xFF72A9F2).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.44f),
             rimAlpha = if (isDark) 0.22f else 0.36f,
             shadowAlpha = if (isDark) 0.32f else 0.09f,
         )
@@ -182,7 +183,7 @@ internal fun resolveLiquidGlassSpec(clarity: GlassClarityPreset, isDark: Boolean
             refractionHeightDp = 10.dp,
             refractionAmountDp = 15.dp,
             surfaceColor = if (isDark) Color(0xFF161D29).copy(alpha = 0.76f) else Color.White.copy(alpha = 0.68f),
-            capsuleTint = if (isDark) Color(0xFF72A9F2).copy(alpha = 0.26f) else Color.White.copy(alpha = 0.50f),
+            selectionTint = if (isDark) Color(0xFF72A9F2).copy(alpha = 0.26f) else Color.White.copy(alpha = 0.50f),
             rimAlpha = if (isDark) 0.18f else 0.30f,
             shadowAlpha = if (isDark) 0.34f else 0.10f,
         )
@@ -371,14 +372,9 @@ half4 main(float2 coord) {
 internal fun Modifier.liquidGlassContainer(
     shape: Shape,
     backdrop: Backdrop? = LocalCanvasBackdrop.current,
-    tintOverride: Color? = null,
-    blurOverrideDp: Dp? = null,
-    layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
 ): Modifier {
     val colors = LocalLegadoColors.current
-    val clarity = LocalGlassClarity.current
-    val spec = resolveContainerGlassSpec(clarity, colors.isDark)
-    val surfaceTint = tintOverride ?: spec.surfaceColor
+    val spec = resolveContainerGlassSpec(LocalGlassClarity.current, colors.isDark)
 
     return if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         this.drawBackdrop(
@@ -410,7 +406,7 @@ internal fun Modifier.liquidGlassContainer(
             },
             effects = {
                 vibrancy()
-                blur((blurOverrideDp ?: spec.blurDp).toPx())
+                blur(spec.blurDp.toPx())
                 lens(
                     refractionHeight = spec.refractionHeightDp.toPx(),
                     refractionAmount = spec.refractionAmountDp.toPx(),
@@ -418,52 +414,58 @@ internal fun Modifier.liquidGlassContainer(
                     chromaticAberration = false,
                 )
             },
-            layerBlock = layerBlock,
             onDrawSurface = {
-                drawRect(surfaceTint)
+                drawRect(spec.surfaceColor)
                 drawRect(glassVolumeSheenBrush(colors.isDark, subtle = true))
             },
         )
     } else {
         this
-            .then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
-            .shadow(
-                elevation = if (colors.isDark) 10.dp else 6.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.28f else 0.05f),
-                spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.28f else 0.06f),
-            )
-            .background(surfaceTint, shape)
+            .glassOuterShadow(shape, 17.dp, 6.dp, Color.Black.copy(alpha = spec.shadowAlpha))
+            .clip(shape)
+            .background(spec.surfaceColor, shape)
             .background(glassVolumeSheenBrush(colors.isDark, subtle = true), shape)
             .border(0.6.dp, glassSpecularRimBrush(colors.isDark, subtle = true), shape)
     }
 }
 
-/**
- * Nested sub-container Liquid Glass (range trays, secondary pills, text inputs) refracting the ambient backdrop
- * with a cool translucent etched tint rather than an opaque white plastic slab.
- */
+@Composable
+internal fun glassControlTint(selected: Boolean = false): Color {
+    val dark = LocalLegadoColors.current.isDark
+    val tint = resolveLiquidGlassSpec(LocalGlassClarity.current, dark).selectionTint
+    // Reserve the blue lens for selected items. Neutral controls still catch the same light.
+    return if (dark && !selected) Color(0xFFC3D9F6).copy(alpha = tint.alpha * 0.46f) else tint
+}
+
+// Menus, buttons and moving selections use the same lens as the selected tab.
 @Composable
 internal fun Modifier.liquidGlassInset(
     shape: Shape,
-    backdrop: Backdrop? = LocalCanvasBackdrop.current,
-    tintOverride: Color? = null,
+    tint: Color = glassControlTint(),
     layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
-): Modifier {
+): Modifier = liquidGlassChrome(
+    shape = shape, backdrop = LocalCanvasBackdrop.current, tintOverride = tint,
+    blurOverrideDp = 3.dp, refractionMultiplier = 0.65f, layerBlock = layerBlock,
+)
+
+@Composable
+internal fun Modifier.glassMenuSurface(): Modifier {
+    val shape = RoundedCornerShape(18.dp)
+    return liquidGlassInset(shape).clip(shape)
+}
+
+// Text entry is recessed so it stays distinct from the actions next to it.
+@Composable
+private fun Modifier.liquidGlassField(shape: Shape): Modifier {
     val colors = LocalLegadoColors.current
+    val backdrop = LocalCanvasBackdrop.current
     val spec = resolveContainerGlassSpec(LocalGlassClarity.current, colors.isDark)
-    val surfaceTint = tintOverride ?: if (colors.isDark) {
-        Color.White.copy(alpha = if (backdrop == null) 0.085f else 0.075f)
-    } else {
-        if (backdrop == null) Color(0xFF163258).copy(alpha = 0.065f)
-        else Color(0xFF1B365D).copy(alpha = 0.055f)
-    }
+    val surfaceTint = Color(0xFF081B36).copy(alpha = if (colors.isDark) 0.24f else 0.055f)
 
     return if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         this.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
-            // Insets share the parent surface and do not cast a second drop shadow.
             shadow = null,
             highlight = {
                 Highlight(
@@ -485,7 +487,6 @@ internal fun Modifier.liquidGlassInset(
                     chromaticAberration = false,
                 )
             },
-            layerBlock = layerBlock,
             onDrawSurface = {
                 drawRect(surfaceTint)
                 drawRect(glassVolumeSheenBrush(colors.isDark, subtle = true))
@@ -493,7 +494,6 @@ internal fun Modifier.liquidGlassInset(
         )
     } else {
         this
-            .then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
             .background(surfaceTint, shape)
             .background(glassVolumeSheenBrush(colors.isDark, subtle = true), shape)
             .border(0.6.dp, glassSpecularRimBrush(colors.isDark, subtle = true), shape)
@@ -571,7 +571,7 @@ internal fun Modifier.liquidGlassChrome(
         }
         this
             .then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
-            .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.16f))
+            .glassOuterShadow(shape, 13.dp, 4.dp, Color.Black.copy(alpha = spec.shadowAlpha))
             .then(
                 if (tintOverride != null) Modifier.background(tintOverride, shape)
                 else Modifier.background(fallbackTint, shape),
@@ -584,7 +584,7 @@ internal fun Modifier.liquidGlassChrome(
 
 /**
  * Circular Liquid Glass button modeled after BiliPai's AppLiquidGlassBackToTopButton:
- * live refraction + directional specular highlight + elastic press & micro-drag spring.
+ * live refraction, directional specular highlight and elastic press feedback.
  */
 @Composable
 internal fun LiquidGlassOrbButton(
@@ -665,24 +665,58 @@ internal fun LiquidGlassFloatingDock(
     pageBackdrop: Backdrop? = LocalPageBackdrop.current,
 ) {
     val colors = LocalLegadoColors.current
-    val spec = resolveLiquidGlassSpec(LocalGlassClarity.current, colors.isDark)
+    GlassSelectionBar(
+        count = tabs.size, selected = tabs.indexOf(selectedTab), onSelect = { onSelectTab(tabs[it]) },
+        modifier = modifier, itemHeight = 58.dp,
+        surface = { liquidGlassChrome(CircleShape, backdrop = pageBackdrop) },
+    ) { i, active ->
+        val tab = tabs[i]
+        val tint = if (active) colors.accent else colors.inkPrimary.copy(alpha = 0.76f)
+        Icon(iconForTab(tab, active), null, tint = tint, modifier = Modifier.size(21.dp))
+        Text(
+            tab.label, style = MaterialTheme.typography.labelSmall, color = tint,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun GlassSelectionBar(
+    count: Int,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier,
+    itemHeight: Dp,
+    enabled: Boolean = true,
+    surface: @Composable Modifier.() -> Modifier = { liquidGlassPanel(CircleShape, LocalCanvasBackdrop.current) },
+    item: @Composable (Int, Boolean) -> Unit,
+) {
+    require(count > 0)
     val haptic = LocalHapticFeedback.current
-    val onChange by rememberUpdatedState(onSelectTab)
-    val selected by rememberUpdatedState(selectedTab)
-    var drag by remember { mutableStateOf<Float?>(null) }
-    val index = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val onChange by rememberUpdatedState(onSelect)
+    val current by rememberUpdatedState(selected)
+    var drag by remember(count, enabled) { mutableStateOf<Float?>(null) }
+    val target = drag ?: selected.coerceIn(0, count - 1).toFloat()
     val position by animateFloatAsState(
-        drag ?: index.toFloat(),
-        spring(dampingRatio = 0.74f, stiffness = if (drag != null) 1350f else 405f),
-        label = "dockIndex",
+        target, spring(dampingRatio = 0.74f, stiffness = if (drag != null) 1350f else 405f),
+        label = "selection",
     )
-    val shell = rememberLayerBackdrop()
-    val focus = (drag?.roundToInt() ?: index).coerceIn(tabs.indices)
+    fun select(index: Int) {
+        if (index == current) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onChange(index)
+    }
     BoxWithConstraints(
-        modifier = modifier.fillMaxWidth().heightIn(min = 66.dp).selectableGroup()
-            .pointerInput(tabs) {
-                fun at(x: Float) = ((x - 4.dp.toPx()) * tabs.size /
-                    (size.width - 8.dp.toPx()).coerceAtLeast(1f) - 0.5f).coerceIn(0f, tabs.lastIndex.toFloat())
+        modifier = modifier.fillMaxWidth().selectableGroup()
+            .graphicsLayer { alpha = if (enabled) 1f else 0.58f }
+            .pointerInput(count, enabled, rtl) {
+                if (!enabled) return@pointerInput
+                fun at(x: Float): Float {
+                    val start = if (rtl) size.width - x else x
+                    return ((start - 4.dp.toPx()) * count / (size.width - 8.dp.toPx()).coerceAtLeast(1f) - 0.5f)
+                        .coerceIn(0f, (count - 1).toFloat())
+                }
                 detectHorizontalDragGestures(
                     onDragStart = { drag = at(it.x) },
                     onHorizontalDrag = { change, _ ->
@@ -690,67 +724,73 @@ internal fun LiquidGlassFloatingDock(
                         drag = at(change.position.x)
                     },
                     onDragEnd = {
-                        val target = drag?.let { tabs[it.roundToInt()] }
-                        if (target != null && target != selected) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onChange(target)
-                        }
+                        drag?.let { select(it.roundToInt()) }
                         drag = null
                     },
                     onDragCancel = { drag = null },
                 )
             },
-        propagateMinConstraints = true,
     ) {
-        val slot = (maxWidth - 8.dp) / tabs.size
-        Box(Modifier.matchParentSize().layerBackdrop(shell)
-            .liquidGlassChrome(shape = CircleShape, backdrop = pageBackdrop))
-        Box(Modifier.matchParentSize().padding(4.dp)) {
-            Box(
-                Modifier.width(slot).fillMaxHeight()
-                    .offset { IntOffset((position * slot.toPx()).roundToInt(), 0) }
-                    .liquidGlassChrome(
-                        shape = CircleShape, backdrop = shell, tintOverride = spec.capsuleTint,
-                        blurOverrideDp = 3.dp, refractionMultiplier = 0.65f,
-                        layerBlock = {
-                            val stretch = (abs(position - (drag ?: index.toFloat())) * 0.12f).coerceAtMost(0.17f)
-                            scaleX = 1f + stretch
-                            scaleY = 1f - stretch / 3f
-                        },
-                    ),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            tabs.forEachIndexed { i, tab ->
-                val active = i == focus
-                val tint = if (active) colors.accent else colors.inkPrimary.copy(alpha = 0.76f)
-                Column(
-                    modifier = Modifier.weight(1f).heightIn(min = 58.dp).clip(CircleShape)
-                        .selectable(
-                            selected = tab == selectedTab, role = Role.Tab,
-                            interactionSource = null, indication = null,
-                        ) {
-                            if (tab != selected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onChange(tab)
-                            }
-                        }
-                        .padding(vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                ) {
-                    Icon(iconForTab(tab, active), null, tint = tint, modifier = Modifier.size(21.dp))
-                    Text(
-                        tab.label, style = MaterialTheme.typography.labelSmall, color = tint,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+        val slot = (maxWidth - 8.dp) / count
+        val focus = drag?.roundToInt() ?: selected
+        GlassLayer(Modifier.fillMaxWidth(), surface) {
+            if (focus in 0 until count) {
+                Box(Modifier.matchParentSize().padding(4.dp)) {
+                    Box(
+                        Modifier.width(slot).fillMaxHeight()
+                            .offset { IntOffset((position * slot.toPx()).roundToInt(), 0) }
+                            .liquidGlassInset(CircleShape, tint = glassControlTint(selected = true)) {
+                                val stretch = (abs(position - target) * 0.12f).coerceAtMost(0.17f)
+                                scaleX = 1f + stretch
+                                scaleY = 1f - stretch / 3f
+                            },
                     )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(count) { i ->
+                    Column(
+                        modifier = Modifier.weight(1f).heightIn(min = itemHeight).clip(CircleShape)
+                            .selectable(
+                                selected = i == selected, enabled = enabled, role = Role.Tab,
+                                interactionSource = null, indication = null,
+                            ) { select(i) }
+                            .padding(horizontal = 3.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    ) {
+                        item(i, i == focus)
+                    }
                 }
             }
         }
     }
+}
+
+// Record only the parent surface. Descendants never sample the labels or the page behind it.
+@Composable
+internal fun GlassLayer(
+    modifier: Modifier,
+    surface: @Composable Modifier.() -> Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val layer = rememberLayerBackdrop()
+    Box(modifier, propagateMinConstraints = true) {
+        Box(Modifier.matchParentSize().layerBackdrop(layer).surface())
+        CompositionLocalProvider(LocalCanvasBackdrop provides layer, LocalPageBackdrop provides null) {
+            content()
+        }
+    }
+}
+
+// A cool base leaves room for the highlights on the controls above it.
+@Composable
+private fun Modifier.liquidGlassPanel(shape: Shape, backdrop: Backdrop?): Modifier {
+    val colors = LocalLegadoColors.current
+    val spec = resolveLiquidGlassSpec(LocalGlassClarity.current, colors.isDark)
+    val tint = if (colors.isDark) spec.surfaceColor else colors.canvasBottom.copy(alpha = spec.surfaceColor.alpha)
+    val live = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    return liquidGlassChrome(shape, backdrop, tintOverride = if (live) tint else tint.copy(alpha = 0.94f))
 }
 
 /**
@@ -765,7 +805,6 @@ internal fun GallerySurfaceCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val surface = rememberLayerBackdrop()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -774,25 +813,20 @@ internal fun GallerySurfaceCard(
         label = "cardScale",
     )
 
-    Box(
+    GlassLayer(
         modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale },
-        propagateMinConstraints = true,
+        surface = { liquidGlassContainer(shape) },
     ) {
-        // Only record the lens, so nested controls refract the actual panel without
-        // sampling their own text, or cutting a hole through to the raw background.
-        Box(Modifier.matchParentSize().layerBackdrop(surface).liquidGlassContainer(shape))
-        CompositionLocalProvider(LocalCanvasBackdrop provides surface) {
-            Column(
-                modifier = Modifier.clip(shape).then(
-                    if (onClick != null) Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = onClick,
-                    ) else Modifier,
-                ),
-                content = content,
-            )
-        }
+        Column(
+            modifier = Modifier.clip(shape).then(
+                if (onClick != null) Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                ) else Modifier,
+            ),
+            content = content,
+        )
     }
 }
 
@@ -872,7 +906,6 @@ internal fun GlassActionPill(
     destructive: Boolean = false,
 ) {
     val colors = LocalLegadoColors.current
-    val backdrop = LocalCanvasBackdrop.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -887,76 +920,20 @@ internal fun GlassActionPill(
         else -> colors.inkPrimary
     }
 
-    val surfaceModifier = when {
-        primary && enabled && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-            val primaryTint = actionColor.copy(alpha = if (colors.isDark) 0.64f else 0.73f)
-            Modifier.drawBackdrop(
-                backdrop = backdrop,
-                shape = { CircleShape },
-                highlight = {
-                    Highlight(
-                        width = 0.85.dp,
-                        blurRadius = 1.5.dp,
-                        alpha = 1f,
-                        style = OpticalGlassHighlightStyle(
-                            intensity = if (colors.isDark) 0.34f else 0.56f,
-                        ),
-                    )
-                },
-                shadow = {
-                    Shadow(
-                        radius = 12.dp,
-                        offset = DpOffset(0.dp, 4.dp),
-                        color = actionColor.copy(alpha = 0.24f),
-                    )
-                },
-                effects = {
-                    vibrancy()
-                    blur(8.dp.toPx())
-                    lens(
-                        refractionHeight = 9.dp.toPx(),
-                        refractionAmount = 12.dp.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = false,
-                    )
-                },
-                layerBlock = {
-                    scaleX = scale
-                    scaleY = scale
-                },
-                onDrawSurface = {
-                    drawRect(primaryTint)
-                    drawRect(glassVolumeSheenBrush(colors.isDark, subtle = true))
-                },
-            )
-        }
-        primary && enabled -> {
-            Modifier
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .background(actionColor.copy(alpha = 0.76f), CircleShape)
-                .background(glassVolumeSheenBrush(colors.isDark, subtle = true), CircleShape)
-                .border(0.6.dp, glassSpecularRimBrush(colors.isDark, subtle = true), CircleShape)
-        }
-        else -> {
-            Modifier.liquidGlassInset(
-                shape = CircleShape,
-                backdrop = backdrop,
-                tintOverride = if (!enabled) colors.inkTertiary.copy(alpha = 0.10f) else null,
-                layerBlock = {
-                    scaleX = scale
-                    scaleY = scale
-                },
-            )
-        }
+    val control = glassControlTint()
+    val tint = when {
+        !enabled -> control.copy(alpha = control.alpha * 0.45f)
+        primary -> actionColor.copy(alpha = if (colors.isDark) 0.68f else 0.78f)
+        else -> control
     }
 
     Row(
         modifier = modifier
             .heightIn(min = 42.dp)
-            .then(surfaceModifier)
+            .liquidGlassInset(CircleShape, tint = tint) {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CircleShape)
             .clickable(
                 role = Role.Button, enabled = enabled,
@@ -1161,41 +1138,21 @@ internal fun GlassModalHostOverlay(
             if (currentEntry != null) SideEffect { previous = currentEntry }
             val active = currentEntry ?: previous ?: return@AnimatedVisibility
             val shape = RoundedCornerShape(28.dp)
-            val panel = rememberLayerBackdrop()
-            val clarity = LocalGlassClarity.current
-            val strength = when (clarity) {
-                GlassClarityPreset.CLEAR -> 0.42f
-                GlassClarityPreset.BALANCED -> 0.52f
-                GlassClarityPreset.FROSTED -> 0.69f
-            }
-            val tint = (if (colors.isDark) Color(0xFF111A2B) else Color(0xFFF6FAFF)).copy(alpha = strength)
-            Box(
+            GlassLayer(
                 Modifier.widthIn(max = 428.dp).fillMaxWidth()
                     .semantics {
                         dialog()
                         dismiss { currentEntry?.onDismiss?.invoke(); true }
                     }
                     .pointerInput(Unit) { detectTapGestures {} },
+                surface = { liquidGlassPanel(shape, backdrop) },
             ) {
-                // Child lenses sample the frosted sheet only, never their own labels.
-                Box(
-                    Modifier.matchParentSize().layerBackdrop(panel)
-                        .liquidGlassChrome(
-                            shape = shape, backdrop = backdrop, tintOverride = tint,
-                            blurOverrideDp = 28.dp, refractionMultiplier = 0.84f,
-                        ),
-                )
-                CompositionLocalProvider(
-                    LocalCanvasBackdrop provides panel,
-                    LocalPageBackdrop provides null,
-                ) {
-                    key(active.key) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().clip(shape)
-                                .padding(if (LocalPageMetrics.current.compact) 16.dp else 20.dp),
-                            content = active.content,
-                        )
-                    }
+                key(active.key) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(shape)
+                            .padding(if (LocalPageMetrics.current.compact) 16.dp else 20.dp),
+                        content = active.content,
+                    )
                 }
                 if (!visible) {
                     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures {} })
@@ -1227,19 +1184,7 @@ internal fun GlassDialog(
         return
     }
 
-    val colors = LocalLegadoColors.current
     val shape = RoundedCornerShape(28.dp)
-    val surfaceBrush = if (colors.isDark) {
-        Brush.verticalGradient(
-            listOf(Color(0xFF1F293A).copy(alpha = 0.92f), Color(0xFF141B27).copy(alpha = 0.90f)),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.88f), Color(0xFFEEF4FC).copy(alpha = 0.84f)),
-        )
-    }
-    val rimBrush = glassSpecularRimBrush(colors.isDark, subtle = false)
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1257,10 +1202,8 @@ internal fun GlassDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(28.dp, shape, ambientColor = Color.Black.copy(alpha = 0.24f))
+                        .liquidGlassPanel(shape, backdrop = null)
                         .clip(shape)
-                        .background(surfaceBrush, shape)
-                        .border(0.75.dp, rimBrush, shape)
                         .padding(20.dp),
                     content = content,
                 )
@@ -1329,7 +1272,7 @@ internal fun GalleryTextField(
         decorationBox = { input ->
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                    .liquidGlassInset(shape = shape)
+                    .liquidGlassField(shape)
                     .then(if (focused) Modifier.border(1.dp, colors.accent.copy(alpha = 0.45f), shape) else Modifier)
                     .clip(shape)
                     .padding(start = 14.dp, end = if (trailing != null) 4.dp else 14.dp, top = 3.dp, bottom = 3.dp),

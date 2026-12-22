@@ -7,13 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,15 +22,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,20 +41,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import io.legado.app.inkaura.ui.theme.LocalLegadoColors
-import kotlin.math.roundToInt
+
+// Elevation shadows can show a polygon through translucent glass. Keep the entire face clear.
+internal fun Modifier.glassOuterShadow(shape: Shape, radius: Dp, offsetY: Dp, color: Color): Modifier =
+    drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val face = Path().apply { addOutline(outline) }
+        val painter = obtainShadowContext().createDropShadowPainter(
+            shape, Shadow(radius = radius, offset = DpOffset(0.dp, offsetY), color = color),
+        )
+        onDrawBehind {
+            clipPath(face, ClipOp.Difference) { with(painter) { draw(size) } }
+        }
+    }
 
 // Small controls share the surrounding lens. Keep their edge light without another blur per row.
 @Composable
 internal fun Modifier.glassFinish(
     shape: Shape = CircleShape,
-    tint: Color = LocalLegadoColors.current.accentSoft,
+    tint: Color = glassControlTint(),
     raised: Boolean = false,
 ): Modifier {
     val dark = LocalLegadoColors.current.isDark
     return this
-        .then(if (raised) Modifier.shadow(4.dp, shape, spotColor = Color(0x64213554)) else Modifier)
+        .then(if (raised) Modifier.glassOuterShadow(shape, 4.dp, 1.dp, Color(0x26213554)) else Modifier)
         .background(tint, shape)
         .background(glassVolumeSheenBrush(dark, subtle = !raised), shape)
         .border(if (raised) 0.9.dp else 0.65.dp, glassSpecularRimBrush(dark, subtle = !raised), shape)
@@ -87,11 +99,10 @@ internal fun GlassIconButton(
     ) {
         Box(
             modifier = Modifier.size(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }
-                .then(when {
-                    selected -> Modifier.glassFinish(tint = colors.accent.copy(alpha = 0.18f))
-                    grouped && !pressed -> Modifier
-                    else -> Modifier.glassFinish(tint = colors.accent.copy(alpha = if (pressed) 0.16f else 0.08f))
-                }),
+                .then(
+                    if (grouped && !pressed && !selected) Modifier
+                    else Modifier.glassFinish(tint = glassControlTint(selected), raised = true)
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (busy) {
@@ -114,9 +125,8 @@ internal fun GlassIconButton(
 
 @Composable
 internal fun GlassToolGroup(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    val colors = LocalLegadoColors.current
     Row(
-        modifier = modifier.glassFinish(tint = colors.accent.copy(alpha = if (colors.isDark) 0.10f else 0.065f))
+        modifier = modifier.glassFinish(raised = true)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -131,85 +141,19 @@ internal fun GlassSegments(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    require(labels.isNotEmpty())
     val colors = LocalLegadoColors.current
-    val haptics = LocalHapticFeedback.current
-    val onChange by rememberUpdatedState(onSelect)
-    var drag by remember(labels.size, enabled) { mutableStateOf<Float?>(null) }
-    val position by animateFloatAsState(
-        targetValue = drag ?: selected.coerceAtLeast(0).toFloat(),
-        animationSpec = spring(dampingRatio = 0.77f, stiffness = if (drag != null) 1150f else 470f),
-        label = "segment",
-    )
-    BoxWithConstraints(
-        modifier = modifier.fillMaxWidth().selectableGroup()
-            .graphicsLayer { alpha = if (enabled) 1f else 0.58f }
-            .liquidGlassInset(shape = CircleShape)
-            .padding(4.dp)
-            .pointerInput(labels.size, enabled) {
-                if (!enabled) return@pointerInput
-                fun at(x: Float) = (x * labels.size / size.width.coerceAtLeast(1) - 0.5f)
-                    .coerceIn(0f, labels.lastIndex.toFloat())
-                detectHorizontalDragGestures(
-                    onDragStart = { drag = at(it.x) },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        drag = at(change.position.x)
-                    },
-                    onDragEnd = {
-                        drag?.let { onChange(it.roundToInt()) }
-                        drag = null
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    },
-                    onDragCancel = { drag = null },
-                )
-            },
-    ) {
-        val width = maxWidth / labels.size
-        if (selected in labels.indices || drag != null) {
-            Box(Modifier.matchParentSize()) {
-                Box(
-                    modifier = Modifier.width(width).fillMaxHeight()
-                        .graphicsLayer {
-                            translationX = position * size.width
-                            scaleX = if (drag != null) 1.045f else 1f
-                            scaleY = if (drag != null) 0.96f else 1f
-                        }
-                        .glassFinish(
-                            tint = if (colors.isDark) Color(0xFF577AA9).copy(alpha = 0.52f)
-                            else Color.White.copy(alpha = 0.52f),
-                            raised = true,
-                        ),
-                )
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            labels.forEachIndexed { i, label ->
-                val active = (drag?.roundToInt() ?: selected) == i
-                val tint by animateColorAsState(
-                    if (active) colors.accent else colors.inkSecondary, label = "segmentInk",
-                )
-                Box(
-                    modifier = Modifier.weight(1f).heightIn(min = 36.dp)
-                        .clip(CircleShape)
-                        .selectable(
-                            selected = i == selected, enabled = enabled, role = Role.Tab,
-                            interactionSource = null, indication = null,
-                        ) {
-                            if (i != selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onChange(i)
-                        }
-                        .padding(horizontal = 3.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label, color = tint, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+    GlassSelectionBar(
+        count = labels.size, selected = selected, onSelect = onSelect,
+        modifier = modifier, itemHeight = 36.dp, enabled = enabled,
+    ) { i, active ->
+        val tint by animateColorAsState(
+            if (active) colors.accent else colors.inkSecondary, label = "segmentInk",
+        )
+        Text(
+            labels[i], color = tint, style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -313,7 +257,7 @@ internal fun GlassTextButton(
         Text(
             label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
             color = if (enabled) colors.accent else colors.inkTertiary, maxLines = 1,
-            modifier = Modifier.glassFinish(tint = colors.cardSurface)
+            modifier = Modifier.glassFinish(raised = enabled)
                 .padding(horizontal = 13.dp, vertical = 7.dp),
         )
     }

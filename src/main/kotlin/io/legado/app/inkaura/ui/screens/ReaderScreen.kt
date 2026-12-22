@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -32,7 +31,6 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
@@ -46,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,6 +65,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -98,6 +99,7 @@ import io.legado.app.inkaura.ui.components.SectionTitle
 import io.legado.app.inkaura.ui.components.StageAction
 import io.legado.app.inkaura.ui.components.StageBar
 import io.legado.app.inkaura.ui.components.StageHeader
+import io.legado.app.inkaura.ui.components.chapterPercent
 import io.legado.app.inkaura.ui.components.dialogScroll
 import io.legado.app.inkaura.ui.components.findInBook
 import io.legado.app.inkaura.ui.components.glassRows
@@ -111,9 +113,7 @@ import io.legado.app.inkaura.ui.glass.GlassIconButton
 import io.legado.app.inkaura.ui.glass.GlassSegments
 import io.legado.app.inkaura.ui.glass.GlassSlider
 import io.legado.app.inkaura.ui.glass.GlassSwitch
-import io.legado.app.inkaura.ui.glass.GlassTextButton
 import io.legado.app.inkaura.ui.glass.glassFinish
-import io.legado.app.inkaura.ui.glass.liquidGlassChrome
 import io.legado.app.inkaura.ui.glass.verticalFadingEdge
 import io.legado.app.inkaura.ui.theme.LocalLegadoColors
 import io.legado.app.inkaura.ui.theme.LocalPageMetrics
@@ -191,7 +191,6 @@ internal fun ReaderScreen(
     var activeOverlay by remember { mutableStateOf(ReaderOverlay.NONE) }
     var autoScrolling by remember { mutableStateOf(false) }
     var autoScrollPausedByDrag by remember { mutableStateOf(false) }
-    var speedPanelExpanded by remember { mutableStateOf(false) }
     var selectedParagraph by remember { mutableStateOf<Triple<ChapterItem, Int, String>?>(null) }
     var aiExplanation by remember { mutableStateOf<String?>(null) }
     var aiExplaining by remember { mutableStateOf(false) }
@@ -201,6 +200,14 @@ internal fun ReaderScreen(
         listState.requestScrollToItem(flow.position(chapter, item ?: 0))
         activeOverlay = ReaderOverlay.NONE
         hudVisible = false
+    }
+    val sharedPassage = appState.sharedPassage
+    LaunchedEffect(bookId, sharedPassage) {
+        if (sharedPassage != null && sharedPassage.bookId == bookId) {
+            autoScrolling = false
+            jump(sharedPassage.chapter, sharedPassage.item)
+            appState.consumeSharedPassage()
+        }
     }
     fun listen(chapter: ChapterItem) {
         if (!chapter.hasAudio) {
@@ -276,7 +283,6 @@ internal fun ReaderScreen(
     LaunchedEffect(autoScrolling, listState, flow, activeOverlay, selectedParagraph, aiExplaining, aiExplanation) {
         if (!autoScrolling) {
             autoScrollPausedByDrag = false
-            speedPanelExpanded = false
             return@LaunchedEffect
         }
         if (activeOverlay != ReaderOverlay.NONE || selectedParagraph != null || aiExplaining || aiExplanation != null) return@LaunchedEffect
@@ -318,14 +324,14 @@ internal fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(speedPanelExpanded, settings.autoScrollSpeed, hudVisible) {
-        if (hudVisible) {
-            speedPanelExpanded = false
-            return@LaunchedEffect
-        }
-        if (speedPanelExpanded) {
-            delay(4000L)
-            speedPanelExpanded = false
+    val footerStyle = MaterialTheme.typography.labelMedium
+    val footerHeight = with(density) { footerStyle.lineHeight.toDp() } + 12.dp
+    val speedLabel = String.format(Locale.US, "%.1f×", settings.autoScrollSpeed)
+    val percent by remember(listState, anchor, currentChapter.lineCount) {
+        derivedStateOf {
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == anchor.key }
+            val fraction = if (first == null) 0f else -first.offset.toFloat() / first.size.coerceAtLeast(1)
+            chapterPercent(currentChapter.lineCount, anchor.item, fraction, !listState.canScrollForward)
         }
     }
 
@@ -344,10 +350,34 @@ internal fun ReaderScreen(
         else -> FontFamily.Serif
     }
 
+    val hudVisibleNow = hudVisible && activeOverlay == ReaderOverlay.NONE
+    val autoHide = autoScrolling && hudVisibleNow && selectedParagraph == null && !aiExplaining && aiExplanation == null
+    var lastRelease by remember { mutableStateOf<Long?>(0L) }
+    if (autoHide && lastRelease != null) {
+        LaunchedEffect(lastRelease, settings.autoScrollSpeed) {
+            delay(3_000L)
+            hudVisible = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(paperBg),
+            .background(paperBg)
+            .pointerInput(autoHide) {
+                if (!autoHide) return@pointerInput
+                // Observe without consuming taps or drags, even when the slider stays on one step.
+                try {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                            lastRelease = if (changes.any { it.pressed }) null else changes.first().uptimeMillis
+                        }
+                    }
+                } finally {
+                    lastRelease = 0L
+                }
+            },
     ) {
         // Pure Matte Paper Canvas (recorded into readerBackdrop only for HUD refraction)
         Box(
@@ -372,7 +402,7 @@ internal fun ReaderScreen(
                     .widthIn(max = 720.dp).fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(top = 14.dp),
+                    .padding(top = 14.dp, bottom = footerHeight),
                 contentPadding = PaddingValues(
                     start = horizontalMargin,
                     end = horizontalMargin,
@@ -461,6 +491,29 @@ internal fun ReaderScreen(
                     )
                 }
             }
+
+            Row(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .widthIn(max = 720.dp).fillMaxWidth().navigationBarsPadding()
+                    .height(footerHeight).padding(horizontal = horizontalMargin),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val ink = paperText.copy(alpha = 0.6f)
+                Text(
+                    currentChapter.title, modifier = Modifier.weight(1f), style = footerStyle,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink,
+                )
+                if (autoScrolling) {
+                    Text(if (autoScrollPausedByDrag) "已暂停" else "自动 $speedLabel", style = footerStyle, color = ink)
+                }
+                percent?.let {
+                    Text("$it%", style = footerStyle, color = ink, modifier = Modifier.semantics {
+                        contentDescription = "本章进度 $it%"
+                    })
+                }
+            }
         }
 
         // Brightness dimming veil (never affects HUD clarity)
@@ -473,8 +526,6 @@ internal fun ReaderScreen(
         }
 
         // Unified Crystalline Liquid Glass Reader HUD with subtle atmospheric edge scrims
-        val hudVisibleNow = hudVisible && activeOverlay == ReaderOverlay.NONE
-
         AnimatedVisibility(
             visible = hudVisibleNow,
             enter = fadeIn(),
@@ -504,7 +555,8 @@ internal fun ReaderScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(108.dp)
+                    .padding(bottom = footerHeight)
+                    .height(if (autoScrolling) 172.dp else 108.dp)
                     .background(Brush.verticalGradient(0f to Color.Transparent, 0.46f to paperBg, 1f to paperBg)),
             )
         }
@@ -547,72 +599,57 @@ internal fun ReaderScreen(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = metrics.gutter, vertical = 14.dp),
+                .padding(horizontal = metrics.gutter).padding(bottom = footerHeight + 8.dp),
         ) {
-            StageBar(readerBackdrop) {
-                StageAction(
-                    icon = Icons.Rounded.ChevronLeft,
-                    label = "上章",
-                    enabled = chapterIndex > 1,
-                    onClick = { jump(chapterIndex - 1, 0) },
-                )
-                StageAction(
-                    icon = Icons.AutoMirrored.Rounded.List,
-                    label = "目录",
-                    onClick = { activeOverlay = ReaderOverlay.TOC },
-                )
-                StageAction(
-                    icon = Icons.Rounded.TextFields,
-                    label = "排版",
-                    onClick = { activeOverlay = ReaderOverlay.TYPOGRAPHY },
-                )
-                StageAction(
-                    icon = Icons.Rounded.Search,
-                    label = "搜索",
-                    onClick = { activeOverlay = ReaderOverlay.SEARCH },
-                )
-                StageAction(
-                    icon = if (autoScrolling) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    label = if (autoScrolling) "停止" else "自动",
-                    onClick = {
-                        autoScrolling = !autoScrolling
-                        if (autoScrolling) hudVisible = false
-                    },
-                )
-                StageAction(
-                    icon = Icons.Rounded.ChevronRight,
-                    label = "下章",
-                    enabled = chapterIndex < book.totalChapters,
-                    onClick = { jump(chapterIndex + 1, 0) },
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = autoScrolling && !hudVisible && activeOverlay == ReaderOverlay.NONE,
-            enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
-        ) {
-            Row(
-                Modifier.liquidGlassChrome(CircleShape, backdrop = readerBackdrop).padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (speedPanelExpanded) {
-                    GlassSlider(
-                        value = settings.autoScrollSpeed, valueRange = 0.5f..5.0f, steps = 8,
-                        onValueChange = { next ->
-                            appState.updateReaderSettings { it.copy(autoScrollSpeed = next) }
-                        },
-                        label = "滚动速度", modifier = Modifier.widthIn(max = 220.dp).weight(1f, fill = false),
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (autoScrolling) {
+                    StageBar(readerBackdrop) {
+                        Text(
+                            speedLabel, style = MaterialTheme.typography.labelMedium,
+                            color = colors.inkPrimary, modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                        GlassSlider(
+                            value = settings.autoScrollSpeed, valueRange = 0.5f..5.0f, steps = 8,
+                            onValueChange = { next -> appState.updateReaderSettings { it.copy(autoScrollSpeed = next) } },
+                            label = "滚动速度", modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
+                    }
+                }
+                StageBar(readerBackdrop) {
+                    StageAction(
+                        icon = Icons.Rounded.ChevronLeft,
+                        label = "上章",
+                        enabled = chapterIndex > 1,
+                        onClick = { jump(chapterIndex - 1, 0) },
+                    )
+                    StageAction(
+                        icon = Icons.AutoMirrored.Rounded.List,
+                        label = "目录",
+                        onClick = { activeOverlay = ReaderOverlay.TOC },
+                    )
+                    StageAction(
+                        icon = Icons.Rounded.TextFields,
+                        label = "排版",
+                        onClick = { activeOverlay = ReaderOverlay.TYPOGRAPHY },
+                    )
+                    StageAction(
+                        icon = Icons.Rounded.Search,
+                        label = "搜索",
+                        onClick = { activeOverlay = ReaderOverlay.SEARCH },
+                    )
+                    StageAction(
+                        icon = if (autoScrolling) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        label = if (autoScrolling) "停止" else "自动",
+                        active = autoScrolling,
+                        onClick = { autoScrolling = !autoScrolling },
+                    )
+                    StageAction(
+                        icon = Icons.Rounded.ChevronRight,
+                        label = "下章",
+                        enabled = chapterIndex < book.totalChapters,
+                        onClick = { jump(chapterIndex + 1, 0) },
                     )
                 }
-                GlassTextButton(
-                    "${String.format(Locale.US, "%.1f", settings.autoScrollSpeed)}×",
-                    onClick = { speedPanelExpanded = !speedPanelExpanded },
-                    description = if (autoScrollPausedByDrag) "滚动暂停" else "调整滚动速度",
-                )
-                GlassIconButton(Icons.Rounded.Close, "停止自动滚动", { autoScrolling = false })
             }
         }
 
