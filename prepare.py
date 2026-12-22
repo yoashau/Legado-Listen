@@ -33,8 +33,8 @@ update("app/build.gradle", [
     ('applicationId "io.legado.app"', 'applicationId "io.legado.reader"'),
     ("        minSdk 21\n", "        minSdk 23\n"),
     ("            applicationIdSuffix '.release'\n", ""),
-    ("        versionCode 10000 + gitCommits", "        versionCode 10045"),
-    ("        versionName version", '        versionName "0.4.3"'),
+    ("        versionCode 10000 + gitCommits", "        versionCode 10046"),
+    ("        versionName version", '        versionName "0.4.4"'),
     ("    buildFeatures {\n        buildConfig = true\n        viewBinding = true\n    }\n",
      "    buildFeatures {\n        buildConfig = true\n        viewBinding = true\n        compose = true\n    }\n"),
     ("    implementation(libs.media3.exoplayer)\n", "    implementation(libs.media3.exoplayer)\n"
